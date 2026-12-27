@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>SiteLens QA — Controlled Demo Fixtures</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+        padding: 48px 24px;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 32px;
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: #f1f5f9;
+        color: #475569;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      ul {
+        padding-left: 20px;
+      }
+      li {
+        margin-bottom: 12px;
+      }
+      a {
+        color: #0f766e;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <span class="badge">Local Test Fixtures Only</span>
+      <h1>SiteLens QA — Controlled Demo Websites</h1>
+      <p>
+        These static local pages are strictly for verifying deterministic detection accuracy. They
+        are isolated from customer websites and external hosts.
+      </p>
+      <ul>
+        <li>
+          <a href="/healthy">/healthy — Healthy Storefront Demo</a>: Clean page with zero expected
+          findings.
+        </li>
+        <li>
+          <a href="/faulty">/faulty — Faulty Diagnostics Demo</a>: Contains 1 console error, 1
+          uncaught JS exception, and 1 missing image returning HTTP 404.
+        </li>
+      </ul>
+    </main>
+  </body>
+</html>

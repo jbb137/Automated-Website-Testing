@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/assets/healthy.css" />
+    <title>Northwind Books — Healthy Demo</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <img src="/assets/logo-books.svg" alt="Northwind Books logo" width="32" height="32" />
+          <span>Northwind Books</span>
+        </div>
+        <nav class="nav" aria-label="Storefront">
+          <a href="#featured">Featured</a>
+          <a href="#about">About</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="hero">
+        <div>
+          <span class="eyebrow">Controlled Local Fixture · Healthy Baseline</span>
+          <h1>Quietly curated books for thoughtful engineering teams.</h1>
+          <p>
+            Every stylesheet, script, icon, and image on this demonstration storefront resolves with
+            HTTP 200 and zero runtime exceptions.
+          </p>
+          <a class="btn" href="#featured">Browse Featured Titles</a>
+        </div>
+        <div class="hero-card">
+          <h2>Storefront Diagnostics</h2>
+          <p id="store-status">Initializing storefront catalog...</p>
+        </div>
+      </section>
+
+      <section id="featured" class="section">
+        <h2>Featured Releases</h2>
+        <div class="grid">
+          <article class="card">
+            <div class="card-tag">Systems</div>
+            <h3>Designing Reliable Web Checks</h3>
+            <p>Practical patterns for deterministic browser automation and reproducible QA.</p>
+            <div class="price">$34.00</div>
+          </article>
+          <article class="card">
+            <div class="card-tag">Frontend</div>
+            <h3>Accessible Interfaces at Scale</h3>
+            <p>Semantic landmarks, contrast budgets, and keyboard-first component engineering.</p>
+            <div class="price">$29.00</div>
+          </article>
+          <article class="card">
+            <div class="card-tag">Operations</div>
+            <h3>Incident Evidence Playbook</h3>
+            <p>Capturing console logs, network traces, and screenshots teams can actually trust.</p>
+            <div class="price">$32.00</div>
+          </article>
+        </div>
+      </section>
+
+      <footer id="about" class="footer">
+        <span>Northwind Books — Synthetic demo fixture (not a customer site)</span>
+        <span>Expected scan outcome: Passed · 0 findings</span>
+      </footer>
+    </main>
+
+    <script src="/assets/healthy.js"></script>
+  </body>
+</html>

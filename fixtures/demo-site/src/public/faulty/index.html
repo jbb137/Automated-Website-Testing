@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/assets/faulty.css" />
+    <title>Harborline Apparel — Faulty Demo</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <img
+            src="/assets/logo-apparel.svg"
+            alt="Harborline Apparel logo"
+            width="32"
+            height="32"
+          />
+          <span>Harborline Apparel</span>
+        </div>
+        <span class="fixture-tag">Controlled Local Fixture · Intentional Faults</span>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="hero">
+        <div>
+          <h1>Seasonal Outerwear Collection</h1>
+          <p>
+            This demonstration page intentionally embeds three deterministic website defects so
+            SiteLens QA can verify real browser error detection.
+          </p>
+          <ul class="defect-list">
+            <li><strong>Console Error:</strong> Checkout widget logs a missing config error.</li>
+            <li>
+              <strong>Uncaught Exception:</strong> Pricing script dereferences an undefined object.
+            </li>
+            <li>
+              <strong>HTTP 404 Resource:</strong> Hero banner image path does not exist on the
+              server.
+            </li>
+          </ul>
+        </div>
+        <div class="broken-media-frame">
+          <img src="/assets/missing-hero-banner.png" alt="Missing seasonal collection banner" />
+          <div class="broken-media-caption">GET /assets/missing-hero-banner.png (HTTP 404)</div>
+        </div>
+      </section>
+
+      <div id="widget-status" class="widget-banner">Initializing checkout widget...</div>
+
+      <footer class="footer">
+        <span>Harborline Apparel — Synthetic demo fixture (not a customer site)</span>
+        <span>Expected scan outcome: Issues Found · 3 findings</span>
+      </footer>
+    </main>
+
+    <!-- Intentional Defect 1: JavaScript console.error -->
+    <script src="/assets/faulty.js"></script>
+
+    <!-- Intentional Defect 2: Uncaught JavaScript TypeError (isolated script block) -->
+    <script>
+      const demoPricingConfig = undefined;
+      window.__faultyDemoCurrency = demoPricingConfig.pricing.currency;
+    </script>
+  </body>
+</html>

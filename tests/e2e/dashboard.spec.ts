@@ -1,0 +1,92 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('SiteLens QA Dashboard E2E', () => {
+  test('executes healthy and faulty demo scans, displays evidence, and persists history', async ({
+    page,
+  }) => {
+    const dashboardConsoleErrors: string[] = [];
+    const dashboardPageErrors: string[] = [];
+
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        dashboardConsoleErrors.push(msg.text());
+      }
+    });
+    page.on('pageerror', (err) => {
+      dashboardPageErrors.push(err.message);
+    });
+
+    await page.goto('/');
+
+    // Wait for live environment health indicators
+    await expect(page.getByText('Online', { exact: true })).toBeVisible();
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible();
+    await expect(page.getByText('Ready to run your first scan')).toBeVisible();
+
+    // 1. Run Healthy Storefront Demo
+    await page.getByRole('radio', { name: /Healthy Storefront Demo/i }).click();
+    await page.getByRole('button', { name: /Run Scan/i }).click();
+
+    await expect(page.getByRole('status').getByText('Passed', { exact: true })).toBeVisible();
+    await expect(page.getByText('Northwind Books — Healthy Demo')).toBeVisible();
+    await expect(page.getByText('No issues detected')).toBeVisible();
+
+    const healthyImg = page.getByAltText(/Captured viewport screenshot of Northwind Books/i);
+    await expect(healthyImg).toBeVisible();
+    const healthyWidth = await healthyImg.evaluate((el) => (el as HTMLImageElement).naturalWidth);
+    expect(healthyWidth).toBe(1280);
+
+    // 2. Run Faulty Diagnostics Demo
+    await page.getByRole('radio', { name: /Faulty Diagnostics Demo/i }).click();
+    await page.getByRole('button', { name: /Run Scan/i }).click();
+
+    await expect(page.getByRole('status').getByText('Issues Found', { exact: true })).toBeVisible();
+    await expect(page.getByText('Detailed Findings (3)')).toBeVisible();
+    await expect(page.getByText('Browser console error logged')).toBeVisible();
+    await expect(page.getByText('Uncaught JavaScript exception: TypeError')).toBeVisible();
+    await expect(page.getByText('HTTP 404 error on image resource')).toBeVisible();
+
+    // Expand HTTP 404 finding and verify evidence JSON renders
+    await page.getByRole('button', { name: /HTTP 404 error on image resource/i }).click();
+    await expect(page.getByText('"httpStatus": 404')).toBeVisible();
+
+    // Filter findings by Console
+    await page.getByRole('tab', { name: /Console/i }).click();
+    await expect(page.getByText('Browser console error logged')).toBeVisible();
+    await expect(page.getByText('HTTP 404 error on image resource')).toBeHidden();
+    await page.getByRole('tab', { name: /^All/i }).click();
+
+    // Verify faulty screenshot loaded and lightbox opens/closes with Escape
+    const faultyImg = page.getByAltText(/Captured viewport screenshot of Harborline Apparel/i);
+    await expect(faultyImg).toBeVisible();
+    const faultyWidth = await faultyImg.evaluate((el) => (el as HTMLImageElement).naturalWidth);
+    expect(faultyWidth).toBe(1280);
+
+    await page.getByRole('button', { name: /Expand/i }).click();
+    await expect(page.getByRole('dialog', { name: /Expanded screenshot evidence/i })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: /Expanded screenshot evidence/i })).toBeHidden();
+
+    // 3. Check Run History and reload persistence
+    await page.getByRole('button', { name: /Run History/i }).click();
+    await expect(page.getByRole('heading', { name: 'Run History' })).toBeVisible();
+    await expect(
+      page.getByRole('cell', { name: /Healthy Storefront Demo/i }).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('cell', { name: /Faulty Diagnostics Demo/i }).first(),
+    ).toBeVisible();
+
+    await page.reload();
+    await page.getByRole('button', { name: /Run History/i }).click();
+    await expect(
+      page.getByRole('cell', { name: /Healthy Storefront Demo/i }).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('cell', { name: /Faulty Diagnostics Demo/i }).first(),
+    ).toBeVisible();
+
+    expect(dashboardConsoleErrors).toEqual([]);
+    expect(dashboardPageErrors).toEqual([]);
+  });
+});

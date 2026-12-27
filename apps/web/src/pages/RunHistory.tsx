@@ -1,0 +1,104 @@
+import { Clock, ExternalLink, RefreshCw } from 'lucide-react';
+import type { RunSummary } from '@sitelens/shared';
+import { formatDuration, formatTimestamp, outcomeBadge } from '../lib/format.js';
+
+interface RunHistoryProps {
+  runs: RunSummary[];
+  loading: boolean;
+  onRefresh: () => void;
+  onSelectRun: (runId: string) => void;
+}
+
+export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistoryProps) {
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">Run History</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Persisted local scan records loaded from <code className="text-xs">data/runs/</code>.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={loading}
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Refresh History
+        </button>
+      </div>
+
+      {runs.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
+          <Clock className="mb-2 h-7 w-7 text-slate-400" />
+          <div className="text-sm font-semibold text-slate-900">No scans recorded yet</div>
+          <p className="mt-1 text-xs text-slate-600">
+            Start a demonstration scan from the New Scan workspace to populate history.
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+              <thead className="bg-slate-50 text-xs font-semibold tracking-wide text-slate-500 uppercase">
+                <tr>
+                  <th className="px-4 py-3">Target</th>
+                  <th className="px-4 py-3">Outcome</th>
+                  <th className="px-4 py-3">HTTP</th>
+                  <th className="px-4 py-3">Findings</th>
+                  <th className="px-4 py-3">Duration</th>
+                  <th className="px-4 py-3">Created</th>
+                  <th className="px-4 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {runs.map((run) => {
+                  const badge = outcomeBadge(run);
+                  return (
+                    <tr key={run.id} className="transition hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900">{run.targetName}</div>
+                        <div className="font-mono text-[11px] text-slate-500">{run.targetUrl}</div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span
+                          className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
+                        {run.httpStatus ?? '—'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
+                        {run.findingCount}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
+                        {formatDuration(run.totalDurationMs)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
+                        {formatTimestamp(run.createdAt)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onSelectRun(run.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-50"
+                        >
+                          Inspect
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

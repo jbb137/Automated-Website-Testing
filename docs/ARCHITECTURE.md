@@ -1,0 +1,108 @@
+# Architecture — SiteLens QA
+
+## System Overview
+
+SiteLens QA uses an **npm workspaces monorepo** separating browser UI, API orchestration, browser automation engine, shared validation contracts, and controlled demo fixtures into distinct packages.
+
+```mermaid
+flowchart LR
+    UI["apps/web\nReact 19 + Vite + Tailwind\n127.0.0.1:5173"] -->|"/api/* proxy"| API["apps/api\nExpress 5 + Zod\n127.0.0.1:3001"]
+    API --> Store["JsonRunRepository\ndata/runs/*.json\ndata/artifacts/*/*.png"]
+    API --> Engine["packages/engine\nPlaywright + Chromium"]
+    Engine --> Demo["fixtures/demo-site\nNode http server\n127.0.0.1:4174"]
+    Shared["packages/shared\nZod Schemas + Types\nDEMO_TARGETS"] -.-> UI
+    Shared -.-> API
+    Shared -.-> Engine
+    Shared -.-> Demo
+```
+
+## Package Responsibilities
+
+### `packages/shared` (`@sitelens/shared`)
+
+- Single source of truth for Zod schemas, inferred TypeScript types, and API contracts.
+- Defines `DEMO_TARGETS` — the Phase 1 allowlist (`healthy-demo`, `faulty-demo`).
+- Defines `RunRecord`, `RunSummary`, `Finding`, `ArtifactMetadata`, `HealthResponse`, and error envelope schemas.
+- Contains zero Node/browser runtime dependencies beyond `zod`.
+
+### `fixtures/demo-site` (`@sitelens/demo-site`)
+
+- Standalone Node `node:http` server serving static demo pages on `127.0.0.1:4174` (supports `port: 0` for isolated tests).
+- `/healthy`: Clean demo storefront ("Northwind Books") with valid assets and explicit SVG favicon.
+- `/faulty`: Controlled diagnostics demo ("Harborline Apparel") with deterministic intentional issues (console error, uncaught exception, HTTP 404 image).
+- Physically isolated from `apps/api` so fixture output can never be confused with real customer websites.
+
+### `packages/engine` (`@sitelens/engine`)
+
+- Reusable, framework-agnostic browser automation library built on `playwright` (Chromium).
+- **Lifecycle (`runner.ts`):**
+  1. Launches Chromium with a hard overall run timeout.
+  2. Creates an isolated browser context (`1280×720`, `ignoreHTTPSErrors: false`) and fresh page.
+  3. Initializes `RunContext` and attaches all check module event listeners **before** `page.goto()`.
+  4. Executes navigation (`waitUntil: 'load'`, explicit navigation timeout).
+  5. Collects finalized findings from each check module.
+  6. Captures a real viewport PNG screenshot via `modules/screenshot.ts`.
+  7. Guarantees `page.close()`, `context.close()`, and `browser.close()` in `finally` blocks.
+- **Check Modules (`src/modules/`):**
+  - `page-load.ts` — navigation success/failure, final URL, main document HTTP status, title, duration.
+  - `console-errors.ts` — captures `console.error(...)` messages.
+  - `page-errors.ts` — captures uncaught JS exceptions (`pageerror`).
+  - `network-failures.ts` — captures subresource HTTP error responses (`status >= 400` → `http_error`) and transport/network failures (`requestfailed` → `network_failure`).
+  - `screenshot.ts` — captures real PNG evidence (`Buffer` + byte size + dimensions).
+
+### `apps/api` (`@sitelens/api`)
+
+- Express 5 server bound strictly to `127.0.0.1:3001`.
+- Validates every request body and URL param with Zod (`packages/shared`).
+- `RunService` manages execution state, enforces a **single-run concurrency lock** (HTTP `409 Conflict` when busy), and converts engine output into persisted records and PNG artifacts.
+- `RunRepository` interface decouples routes/services from storage; `JsonRunRepository` implements atomic JSON writes (`.tmp` → `rename`) and UUID-validated path containment checks inside `data/`.
+- Express error middleware emits structured `{ error: { code, message, details? } }` responses without leaking stack traces.
+- Graceful shutdown closes HTTP server cleanly on `SIGINT`/`SIGTERM`.
+
+### `apps/web` (`@sitelens/web`)
+
+- React 19 + Vite + Tailwind CSS v4 single-page dashboard on `127.0.0.1:5173`.
+- Proxies `/api/*` to `http://127.0.0.1:3001` during development (same-origin requests).
+- Views: `New Scan` (launcher, status banner, overview strip, filterable findings, screenshot viewer with zoom lightbox) and `Run History` (persisted runs list).
+- Polls `GET /api/runs/:runId` every `750ms` while a run is `queued` or `running`, stopping immediately on terminal state.
+- Future features are displayed explicitly as disabled **Planned** navigation items.
+
+## Outcome State Model
+
+Two orthogonal fields prevent engine crashes from masquerading as passing or failing websites:
+
+| Field             | Allowed Values                                   | Meaning                                             |
+| ----------------- | ------------------------------------------------ | --------------------------------------------------- |
+| `executionStatus` | `queued`, `running`, `completed`, `engine_error` | Status of the testing engine itself                 |
+| `siteOutcome`     | `null`, `passed`, `issues_found`, `inconclusive` | Result for the tested page (only set once terminal) |
+
+Rules:
+
+- `engine_error` always has `siteOutcome: null` (or never `"passed"`).
+- If navigation failed or screenshot capture failed (`evidence_error`), `siteOutcome` is `"inconclusive"` (never `"passed"`).
+- `siteOutcome` is `"passed"` **only** when `executionStatus === "completed"`, navigation succeeded, screenshot evidence exists, and `findings.length === 0`.
+
+## Deterministic Severity Rubric
+
+| Finding Category     | Condition                                                              | Severity                                                         |
+| -------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `navigation`         | Navigation error/timeout or main document HTTP `>= 500` or `>= 400`    | `critical`                                                       |
+| `uncaught_exception` | Uncaught runtime JS exception (`pageerror`)                            | `high`                                                           |
+| `network_failure`    | Transport-level failed request (`requestfailed` — abort, refused, DNS) | `high` (for main document/script/XHR) or `medium` (other assets) |
+| `http_error`         | Subresource HTTP `>= 500`                                              | `high`                                                           |
+| `http_error`         | Subresource HTTP `400–499` (e.g. `404` missing image)                  | `medium`                                                         |
+| `console_error`      | `console.error(...)` output                                            | `medium`                                                         |
+| `evidence_error`     | Screenshot capture failed                                              | `high`                                                           |
+
+## API Endpoints
+
+- `GET /api/health` — Live server health, active run ID, and real demo fixture reachability probe.
+- `GET /api/targets` — Authorized Phase 1 demo targets.
+- `POST /api/runs` — Queue and execute a demo scan (`202 Accepted`, `400` invalid target, `409` scan already running).
+- `GET /api/runs` — List persisted run summaries (newest first).
+- `GET /api/runs/:runId` — Fetch full run record including findings and artifact metadata.
+- `GET /api/runs/:runId/artifacts/:artifactId` — Stream PNG screenshot (`image/png`, `X-Content-Type-Options: nosniff`).
+
+## Future Database Migration Path
+
+`apps/api/src/storage/repository.ts` defines the `RunRepository` interface (`createRun`, `updateRun`, `getRun`, `listRuns`, `saveArtifact`, `getArtifactPath`). Moving from JSON files to SQLite (or Postgres for SaaS) requires implementing this interface in a new repository class without changing `packages/engine`, API routes, or `apps/web`.
