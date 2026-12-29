@@ -1,7 +1,19 @@
 import type { Page, Request, Response } from 'playwright';
+import { redactSensitiveUrl } from '@sitelens/shared';
 import type { RunContext } from '../context.js';
 import { severityForNetworkFailure, severityForSubresourceStatus } from '../severity.js';
 import type { CheckModule } from './index.js';
+
+function classifyTransportFailureKind(errorText: string): string {
+  const upper = errorText.toUpperCase();
+  if (upper.includes('ERR_BLOCKED_BY_CLIENT')) return 'policy_blocked';
+  if (upper.includes('ERR_NAME_NOT_RESOLVED')) return 'dns_failure';
+  if (upper.includes('ERR_CERT_') || upper.includes('ERR_SSL_')) return 'tls_error';
+  if (upper.includes('ERR_ABORTED')) return 'aborted';
+  if (upper.includes('ERR_TOO_MANY_REDIRECTS')) return 'redirect_loop';
+  if (upper.includes('TIMED_OUT') || upper.includes('TIMEOUT')) return 'timeout';
+  return 'connection_failure';
+}
 
 export function createNetworkFailuresModule(): CheckModule {
   return {
@@ -15,7 +27,7 @@ export function createNetworkFailuresModule(): CheckModule {
 
         const request = response.request();
         const resourceType = request.resourceType();
-        const url = response.url();
+        const url = redactSensitiveUrl(response.url());
 
         // Main document HTTP >= 400 is reported by page-load to avoid double counting.
         if (resourceType === 'document' && request.frame() === page.mainFrame()) {
@@ -25,6 +37,46 @@ export function createNetworkFailuresModule(): CheckModule {
 
         context.markNetworkErrorUrl(url);
         const statusText = response.statusText();
+
+        if (status === 401 || status === 403) {
+          context.addFinding({
+            module: 'network-failures',
+            category: 'access_restricted',
+            severity: 'info',
+            title: `Access restricted (${status}) on ${resourceType} resource`,
+            description: `Request to ${url} returned HTTP ${status}. This may indicate access control, CORS/auth policy, or bot filtering rather than a confirmed defect.`,
+            affectedUrl: url,
+            evidence: {
+              kind: 'http_response',
+              method: request.method(),
+              resourceType,
+              httpStatus: status,
+              statusText,
+              isConfirmedSiteDefect: false,
+            },
+          });
+          return;
+        }
+
+        if (status === 429) {
+          context.addFinding({
+            module: 'network-failures',
+            category: 'rate_limited',
+            severity: 'low',
+            title: `Rate limited (HTTP 429) on ${resourceType} resource`,
+            description: `Request to ${url} was rate-limited with HTTP 429 Too Many Requests.`,
+            affectedUrl: url,
+            evidence: {
+              kind: 'http_response',
+              method: request.method(),
+              resourceType,
+              httpStatus: status,
+              statusText,
+              isConfirmedSiteDefect: false,
+            },
+          });
+          return;
+        }
 
         context.addFinding({
           module: 'network-failures',
@@ -45,10 +97,16 @@ export function createNetworkFailuresModule(): CheckModule {
 
       page.on('requestfailed', (request: Request) => {
         const resourceType = request.resourceType();
-        const url = request.url();
+        const url = redactSensitiveUrl(request.url());
         const errorText = request.failure()?.errorText ?? 'Unknown transport failure';
+        const errorKind = classifyTransportFailureKind(errorText);
 
         context.markNetworkErrorUrl(url);
+
+        // Skip duplicating requests intentionally aborted by our policy-guard layer.
+        if (errorKind === 'policy_blocked' && context.hasPolicyBlockForUrl(url)) {
+          return;
+        }
 
         context.addFinding({
           module: 'network-failures',
@@ -59,6 +117,7 @@ export function createNetworkFailuresModule(): CheckModule {
           affectedUrl: url,
           evidence: {
             kind: 'transport_failure',
+            errorKind,
             method: request.method(),
             resourceType,
             errorText,

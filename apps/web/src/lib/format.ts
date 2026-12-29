@@ -52,6 +52,12 @@ export function categoryLabel(category: FindingCategory): string {
       return 'Navigation';
     case 'evidence_error':
       return 'Evidence Error';
+    case 'access_restricted':
+      return 'Access Restricted';
+    case 'rate_limited':
+      return 'Rate Limited';
+    case 'policy_blocked':
+      return 'Policy Blocked';
   }
 }
 

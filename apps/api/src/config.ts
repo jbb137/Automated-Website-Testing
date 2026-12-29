@@ -1,8 +1,12 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_DEMO_SITE_ORIGIN } from '@sitelens/shared';
+import {
+  DEFAULT_DEMO_SITE_ORIGIN,
+  DEFAULT_EXTERNAL_SCAN_LIMITS,
+  type ScanLimitsSnapshot,
+} from '@sitelens/shared';
 
-export const API_VERSION = '0.1.0';
+export const API_VERSION = '0.2.0-phase2a';
 
 export interface ApiConfig {
   host: string;
@@ -13,6 +17,8 @@ export interface ApiConfig {
   navigationTimeoutMs: number;
   screenshotTimeoutMs: number;
   runTimeoutMs: number;
+  externalScanEnabled: boolean;
+  externalScanLimits: ScanLimitsSnapshot;
 }
 
 function resolveDefaultDataDir(): string {
@@ -42,5 +48,16 @@ export function loadApiConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
     navigationTimeoutMs: overrides.navigationTimeoutMs ?? 15_000,
     screenshotTimeoutMs: overrides.screenshotTimeoutMs ?? 10_000,
     runTimeoutMs: overrides.runTimeoutMs ?? 45_000,
+    externalScanEnabled: overrides.externalScanEnabled ?? true,
+    externalScanLimits: overrides.externalScanLimits ?? {
+      navigationTimeoutMs: DEFAULT_EXTERNAL_SCAN_LIMITS.navigationTimeoutMs,
+      observationWindowMs: DEFAULT_EXTERNAL_SCAN_LIMITS.observationWindowMs,
+      runTimeoutMs: DEFAULT_EXTERNAL_SCAN_LIMITS.runTimeoutMs,
+      maxRedirects: DEFAULT_EXTERNAL_SCAN_LIMITS.maxRedirects,
+      maxRequests: DEFAULT_EXTERNAL_SCAN_LIMITS.maxRequests,
+      maxTransferBytes: DEFAULT_EXTERNAL_SCAN_LIMITS.maxTransferBytes,
+      allowedMethods: [...DEFAULT_EXTERNAL_SCAN_LIMITS.allowedMethods],
+      allowedPorts: [...DEFAULT_EXTERNAL_SCAN_LIMITS.allowedPorts],
+    },
   };
 }

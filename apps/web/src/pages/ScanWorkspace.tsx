@@ -1,20 +1,29 @@
 import { AlertCircle, Radar } from 'lucide-react';
-import type { DemoTarget, DemoTargetId, RunRecord } from '@sitelens/shared';
+import type { DemoTarget, DemoTargetId, RunRecord, ScanLimitsSnapshot } from '@sitelens/shared';
 import { FindingsList } from '../components/FindingsList.js';
 import { ResultsOverview } from '../components/ResultsOverview.js';
 import { RunStatusBanner } from '../components/RunStatusBanner.js';
-import { ScanLauncher } from '../components/ScanLauncher.js';
+import { ScanLauncher, type ScanMode } from '../components/ScanLauncher.js';
 import { ScreenshotViewer } from '../components/ScreenshotViewer.js';
 
 interface ScanWorkspaceProps {
+  mode: ScanMode;
+  onModeChange: (mode: ScanMode) => void;
   targets: DemoTarget[];
   selectedTargetId: DemoTargetId;
   onSelectTarget: (targetId: DemoTargetId) => void;
+  externalUrl: string;
+  onExternalUrlChange: (url: string) => void;
+  authorizationChecked: boolean;
+  onAuthorizationCheckedChange: (checked: boolean) => void;
+  externalScanEnabled: boolean;
+  externalScanLimits: ScanLimitsSnapshot | null;
   onRunScan: () => void;
   activeRun: RunRecord | null;
   isScanning: boolean;
   isSubmitting: boolean;
-  canRun: boolean;
+  canRunDemo: boolean;
+  apiOnline: boolean;
   demoSiteOrigin: string | null;
   actionError: string | null;
   conflictRunId: string | null;
@@ -23,14 +32,23 @@ interface ScanWorkspaceProps {
 }
 
 export function ScanWorkspace({
+  mode,
+  onModeChange,
   targets,
   selectedTargetId,
   onSelectTarget,
+  externalUrl,
+  onExternalUrlChange,
+  authorizationChecked,
+  onAuthorizationCheckedChange,
+  externalScanEnabled,
+  externalScanLimits,
   onRunScan,
   activeRun,
   isScanning,
   isSubmitting,
-  canRun,
+  canRunDemo,
+  apiOnline,
   demoSiteOrigin,
   actionError,
   conflictRunId,
@@ -45,8 +63,8 @@ export function ScanWorkspace({
       <div>
         <h1 className="text-xl font-bold tracking-tight text-slate-900">Website Inspection</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Run deterministic Playwright checks against controlled local demonstration pages and
-          inspect reproducible evidence.
+          Run deterministic single-page Playwright checks against controlled local fixtures or
+          authorized public websites.
         </p>
       </div>
 
@@ -71,19 +89,28 @@ export function ScanWorkspace({
         </div>
       )}
 
-      {loadingTargets ? (
+      {loadingTargets && mode === 'demo' ? (
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
           Loading authorized demonstration targets...
         </div>
       ) : (
         <ScanLauncher
+          mode={mode}
+          onModeChange={onModeChange}
           targets={targets}
           selectedTargetId={selectedTargetId}
           onSelectTarget={onSelectTarget}
+          externalUrl={externalUrl}
+          onExternalUrlChange={onExternalUrlChange}
+          authorizationChecked={authorizationChecked}
+          onAuthorizationCheckedChange={onAuthorizationCheckedChange}
+          externalScanEnabled={externalScanEnabled}
+          externalScanLimits={externalScanLimits}
           onRunScan={onRunScan}
           isScanning={isScanning}
           isSubmitting={isSubmitting}
-          canRun={canRun}
+          canRunDemo={canRunDemo}
+          apiOnline={apiOnline}
           demoSiteOrigin={demoSiteOrigin}
         />
       )}
@@ -95,8 +122,8 @@ export function ScanWorkspace({
           </div>
           <h2 className="text-sm font-semibold text-slate-900">Ready to run your first scan</h2>
           <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-600">
-            Choose either the Healthy Storefront Demo or the Faulty Diagnostics Demo above and click{' '}
-            <strong>Run Scan</strong>. Real results, findings, and a Chromium screenshot will appear
+            Choose a controlled demonstration fixture or switch to <strong>Website URL</strong> to
+            inspect an authorized public page. Real findings and a Chromium screenshot will appear
             here.
           </p>
         </div>

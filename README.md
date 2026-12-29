@@ -2,8 +2,11 @@
 
 **SiteLens QA** is a local-first, modular automated website and web application testing platform built with TypeScript, React, Express, and Playwright. It is designed to inspect websites deterministically, capture reproducible evidence (findings + screenshots), and evolve over time into a commercial QA service tool or standalone SaaS platform.
 
-> **Current Stage:** Phase 0 (Foundation) & Phase 1 (Minimal Functional Application)  
-> **Scope Restriction:** Phase 1 runs **exclusively** on `127.0.0.1` against two controlled local demonstration pages (`/healthy` and `/faulty`). Arbitrary external URL scanning is intentionally disabled until Phase 2 adds network safety controls.
+> **Current Stage:** Phase 2A (Safe Single-Page Real-World Website Testing)  
+> **Two Distinct Modes:**
+>
+> - **Demonstration Mode:** Permanent controlled local fixtures (`/healthy` and `/faulty` on `127.0.0.1:4174`).
+> - **Website Scan Mode:** Observational, single-page scanning of authorized public `http://` and `https://` websites protected by a per-run authenticated guard proxy (see [docs/NETWORK_SAFETY.md](./docs/NETWORK_SAFETY.md)). Full-site crawling and broken-link traversal are deferred to Phase 2B.
 
 ## Prerequisites
 
@@ -74,6 +77,7 @@ data/                  Runtime-only run JSON records & PNG screenshots (gitignor
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Component boundaries, data flow, state model, severity rubric
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Planned future development phases
 - [docs/PROJECT_STATUS.md](./docs/PROJECT_STATUS.md) — Current progress, known limitations, and next steps
+- [docs/NETWORK_SAFETY.md](./docs/NETWORK_SAFETY.md) — Phase 2A SSRF, guard proxy, redirect, and limit policy
 - [docs/TESTING.md](./docs/TESTING.md) — Automated and manual verification strategy and fixture expectations
 
 ## Automatic Git Backup Hook
@@ -93,5 +97,5 @@ This repository includes `.githooks/post-commit`, which automatically pushes eac
 ## Safety & Responsible Use
 
 - Only test websites you own or have explicit permission to inspect.
-- Phase 1 accepts only the predefined `healthy-demo` and `faulty-demo` target IDs (`127.0.0.1:4174`).
-- No credentials, API keys, external deployments, or paid services are used in Phase 0/1.
+- Website Scan Mode requires explicit authorization confirmation, enforces an outbound guard proxy blocking loopback/private/link-local/reserved IPv4 & IPv6 targets, restricts methods to `GET`/`HEAD`/`OPTIONS`, and verifies TLS certificates strictly.
+- No credentials, API keys, external deployments, or paid services are used in Phase 0–2A.

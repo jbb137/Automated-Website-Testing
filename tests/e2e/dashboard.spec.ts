@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('SiteLens QA Dashboard E2E', () => {
-  test('executes healthy and faulty demo scans, displays evidence, and persists history', async ({
+  test('executes healthy and faulty demo scans, validates Website URL mode, and persists history', async ({
     page,
   }) => {
     const dashboardConsoleErrors: string[] = [];
@@ -29,7 +29,7 @@ test.describe('SiteLens QA Dashboard E2E', () => {
 
     await expect(page.getByRole('status').getByText('Passed', { exact: true })).toBeVisible();
     await expect(page.getByText('Northwind Books — Healthy Demo')).toBeVisible();
-    await expect(page.getByText('No issues detected')).toBeVisible();
+    await expect(page.getByText('No issues detected in the executed checks').first()).toBeVisible();
 
     const healthyImg = page.getByAltText(/Captured viewport screenshot of Northwind Books/i);
     await expect(healthyImg).toBeVisible();
@@ -67,7 +67,21 @@ test.describe('SiteLens QA Dashboard E2E', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: /Expanded screenshot evidence/i })).toBeHidden();
 
-    // 3. Check Run History and reload persistence
+    // 3. Verify Website URL mode blocks unsafe localhost targets and requires checkbox
+    await page.getByRole('tab', { name: /Website URL/i }).click();
+    await expect(page.getByText('Website Scan Mode')).toBeVisible();
+    const urlInput = page.getByLabel(/Website URL/i);
+    await urlInput.fill('http://127.0.0.1:4174/healthy');
+    await expect(
+      page.getByText(/Private, loopback, link-local, and reserved IP addresses are blocked/i),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /Run Scan/i })).toBeDisabled();
+
+    // Switching back to Demo Fixtures restores demo cards without leaking external state
+    await page.getByRole('tab', { name: /Demo Fixtures/i }).click();
+    await expect(page.getByText('Healthy Storefront Demo')).toBeVisible();
+
+    // 4. Check Run History and reload persistence (including Type column)
     await page.getByRole('button', { name: /Run History/i }).click();
     await expect(page.getByRole('heading', { name: 'Run History' })).toBeVisible();
     await expect(
@@ -76,6 +90,7 @@ test.describe('SiteLens QA Dashboard E2E', () => {
     await expect(
       page.getByRole('cell', { name: /Faulty Diagnostics Demo/i }).first(),
     ).toBeVisible();
+    await expect(page.getByText('Demo', { exact: true }).first()).toBeVisible();
 
     await page.reload();
     await page.getByRole('button', { name: /Run History/i }).click();

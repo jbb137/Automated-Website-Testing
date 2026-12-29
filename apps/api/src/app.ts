@@ -58,7 +58,7 @@ export function createApiApp(config: ApiConfig, dependencies: AppDependencies = 
 
   app.use(express.json({ limit: '64kb' }));
 
-  app.use('/api/health', createHealthRouter(config.demoSiteOrigin, runService));
+  app.use('/api/health', createHealthRouter(config, runService));
   app.use('/api/targets', createTargetsRouter());
   app.use('/api/runs', createRunsRouter(runService));
 

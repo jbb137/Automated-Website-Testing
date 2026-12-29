@@ -8,6 +8,10 @@ interface RunStatusBannerProps {
 
 export function RunStatusBanner({ run }: RunStatusBannerProps) {
   const badge = outcomeBadge(run);
+  const sourceLabel = run.isControlledFixture ? 'Controlled Demo Fixture' : 'External Website';
+  const sourceBadgeClass = run.isControlledFixture
+    ? 'bg-white/80 text-slate-600 ring-slate-200'
+    : 'bg-sky-50 text-sky-800 ring-sky-200';
 
   if (run.executionStatus === 'queued' || run.executionStatus === 'running') {
     return (
@@ -18,12 +22,17 @@ export function RunStatusBanner({ run }: RunStatusBannerProps) {
         <div className="flex items-start gap-3">
           <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-teal-700" />
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-semibold text-slate-900">{run.targetName}</span>
               <span
                 className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${badge.className}`}
               >
                 {badge.label}
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${sourceBadgeClass}`}
+              >
+                {sourceLabel}
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-700">{run.currentStep}</p>
@@ -88,10 +97,10 @@ export function RunStatusBanner({ run }: RunStatusBannerProps) {
       : 'text-amber-700';
 
   const summaryMessage = isPassed
-    ? 'All initial checks completed with zero issues detected and screenshot evidence captured.'
+    ? 'No issues detected in the executed checks, and screenshot evidence was captured.'
     : isInconclusive
-      ? 'Execution finished, but required navigation or screenshot evidence was unavailable. This run cannot be marked as passed.'
-      : `${run.findingCount} ${run.findingCount === 1 ? 'finding was' : 'findings were'} detected during automated browser inspection.`;
+      ? 'Execution finished, but access restrictions, policy blocks, limits, or missing navigation/screenshot evidence prevented a conclusive pass.'
+      : `${run.findingCount} ${run.findingCount === 1 ? 'finding was' : 'findings were'} recorded during the executed browser checks.`;
 
   return (
     <div role="status" className={`rounded-xl border p-4 ${containerClass}`}>
@@ -106,15 +115,17 @@ export function RunStatusBanner({ run }: RunStatusBannerProps) {
               >
                 {badge.label}
               </span>
-              <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200">
-                Controlled Demo Fixture
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${sourceBadgeClass}`}
+              >
+                {sourceLabel}
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-700">{summaryMessage}</p>
           </div>
         </div>
         <div className="text-left text-[11px] text-slate-600 sm:text-right">
-          <div className="font-mono">{run.targetUrl}</div>
+          <div className="font-mono break-all">{run.targetUrl}</div>
           <div>Completed {formatTimestamp(run.completedAt)}</div>
         </div>
       </div>

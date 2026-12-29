@@ -6,10 +6,12 @@ import type {
   RunRecord,
   RunSummary,
 } from '@sitelens/shared';
+import type { ScanMode } from './components/ScanLauncher.js';
 import { Sidebar, type ActiveRoute } from './components/Sidebar.js';
 import {
   ApiRequestError,
-  createRun,
+  createDemoRun,
+  createExternalUrlRun,
   fetchHealth,
   fetchRun,
   fetchRuns,
@@ -27,6 +29,7 @@ function isTerminal(run: RunRecord): boolean {
 
 export function App() {
   const [activeRoute, setActiveRoute] = useState<ActiveRoute>('scan');
+  const [scanMode, setScanMode] = useState<ScanMode>('demo');
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
@@ -34,6 +37,9 @@ export function App() {
   const [targets, setTargets] = useState<DemoTarget[]>([]);
   const [loadingTargets, setLoadingTargets] = useState(true);
   const [selectedTargetId, setSelectedTargetId] = useState<DemoTargetId>('healthy-demo');
+
+  const [externalUrl, setExternalUrl] = useState('');
+  const [authorizationChecked, setAuthorizationChecked] = useState(false);
 
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -155,12 +161,25 @@ export function App() {
     };
   }, [activeRunId, activeRunIsTerminal, refreshHealth, refreshHistory]);
 
+  const handleModeChange = (nextMode: ScanMode) => {
+    setActionError(null);
+    setConflictRunId(null);
+    setAuthorizationChecked(false);
+    setScanMode(nextMode);
+  };
+
   const handleRunScan = async () => {
     setActionError(null);
     setConflictRunId(null);
     setIsSubmitting(true);
     try {
-      const created = await createRun(selectedTargetId);
+      const created =
+        scanMode === 'demo'
+          ? await createDemoRun(selectedTargetId)
+          : await createExternalUrlRun(externalUrl.trim(), true);
+      if (scanMode === 'url') {
+        setAuthorizationChecked(false);
+      }
       setActiveRun(created);
       setActiveRoute('scan');
       void refreshHistory();
@@ -181,20 +200,25 @@ export function App() {
     try {
       const loaded = await fetchRun(runId);
       setActiveRun(loaded);
-      setSelectedTargetId(loaded.targetId);
+      if (loaded.sourceType === 'custom_url') {
+        setScanMode('url');
+        setExternalUrl(loaded.targetUrl);
+        setAuthorizationChecked(false);
+      } else {
+        setScanMode('demo');
+        if (loaded.targetId) {
+          setSelectedTargetId(loaded.targetId);
+        }
+      }
       setActiveRoute('scan');
     } catch (error: unknown) {
       setActionError(error instanceof Error ? error.message : 'Failed to load selected run.');
     }
   };
 
+  const apiOnline = health !== null && healthError === null;
   const isScanning = activeRun !== null && !isTerminal(activeRun);
-  const canRun =
-    health !== null &&
-    healthError === null &&
-    health.demoSiteAvailable &&
-    targets.length > 0 &&
-    !loadingTargets;
+  const canRunDemo = apiOnline && health.demoSiteAvailable && targets.length > 0 && !loadingTargets;
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 lg:flex-row">
@@ -221,29 +245,38 @@ export function App() {
             </div>
           )}
 
-          {health && !health.demoSiteAvailable && (
+          {health && !health.demoSiteAvailable && scanMode === 'demo' && (
             <div
               role="alert"
               className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
             >
               <strong>Demo fixture server unavailable:</strong> Could not reach{' '}
               <code className="text-xs">{health.demoSiteOrigin}</code>. Start the demo server via{' '}
-              <code className="text-xs">npm run dev</code> before launching a scan.
+              <code className="text-xs">npm run dev</code> before launching a demonstration scan.
             </div>
           )}
 
           {activeRoute === 'scan' ? (
             <ScanWorkspace
+              mode={scanMode}
+              onModeChange={handleModeChange}
               targets={targets}
               selectedTargetId={selectedTargetId}
               onSelectTarget={setSelectedTargetId}
+              externalUrl={externalUrl}
+              onExternalUrlChange={setExternalUrl}
+              authorizationChecked={authorizationChecked}
+              onAuthorizationCheckedChange={setAuthorizationChecked}
+              externalScanEnabled={health?.externalScanEnabled ?? false}
+              externalScanLimits={health?.externalScanLimits ?? null}
               onRunScan={() => {
                 void handleRunScan();
               }}
               activeRun={activeRun}
               isScanning={isScanning}
               isSubmitting={isSubmitting}
-              canRun={canRun}
+              canRunDemo={canRunDemo}
+              apiOnline={apiOnline}
               demoSiteOrigin={health?.demoSiteOrigin ?? null}
               actionError={actionError}
               conflictRunId={conflictRunId}

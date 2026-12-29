@@ -44,11 +44,15 @@ flowchart LR
   6. Captures a real viewport PNG screenshot via `modules/screenshot.ts`.
   7. Guarantees `page.close()`, `context.close()`, and `browser.close()` in `finally` blocks.
 - **Check Modules (`src/modules/`):**
-  - `page-load.ts` — navigation success/failure, final URL, main document HTTP status, title, duration.
-  - `console-errors.ts` — captures `console.error(...)` messages.
+  - `page-load.ts` — navigation success/failure, final URL, main document HTTP status, title, duration, `401`/`403` (`access_restricted`), `429` (`rate_limited`), DNS/TLS/timeout/redirect-loop classification.
+  - `console-errors.ts` — captures `console.error(...)` messages (deduplicates synthetic resource logs already recorded by `network-failures` or `policy-guard`).
   - `page-errors.ts` — captures uncaught JS exceptions (`pageerror`).
-  - `network-failures.ts` — captures subresource HTTP error responses (`status >= 400` → `http_error`) and transport/network failures (`requestfailed` → `network_failure`).
+  - `network-failures.ts` — captures subresource HTTP errors (`http_error`), `401`/`403` (`access_restricted`), `429` (`rate_limited`), and transport/network failures (`network_failure`).
   - `screenshot.ts` — captures real PNG evidence (`Buffer` + byte size + dimensions).
+- **Network Safety Layer (`src/security/`, see `docs/NETWORK_SAFETY.md`):**
+  - `ip-check.ts` — IPv4/IPv6 CIDR classification + single DNS resolution & URL validation.
+  - `guard-proxy.ts` — authenticated local HTTP + HTTPS `CONNECT` forward proxy with pinned-IP sockets and transfer/connection caps.
+  - `browser-guard.ts` — hardened Chromium args (`--proxy-bypass-list=<-loopback>`, `--host-resolver-rules`), manual top-level redirect hop validation, method allowlist (`GET`/`HEAD`/`OPTIONS`), WebSocket/popup/service-worker/download blocking.
 
 ### `apps/api` (`@sitelens/api`)
 

@@ -16,15 +16,16 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 - Clean React + Tailwind dashboard for launching demo scans, viewing findings, inspecting screenshots, and browsing run history.
 - Unit, integration, and end-to-end automated tests + live browser QA.
 
-## Phase 2 — Safe General URL Targeting & Broken-Link Detection
+## Phase 2A — Safe Real-World Single-Page Website Testing _(Current)_
 
-- Authorized external URL targeting with strict security guardrails:
-  - URL scheme allowlist (`http:` / `https:` only).
-  - SSRF protection blocking loopback, private RFC1918/IPv6 ranges, link-local metadata endpoints, and unsafe redirects (re-validated on every hop).
-  - Explicit "I own or have permission to test this site" acknowledgment.
-  - Per-scan request limits, domain scoping, and timeouts.
-- Same-origin broken-link checker module (bounded depth/count, respects `HEAD`/`GET` safely).
-- Optional target/project metadata persisted alongside runs.
+- Dual-mode launcher (**Demonstration Mode** preserved + **Website Scan Mode** for authorized public `http(s)` pages).
+- Enforceable two-layer network safety boundary: authenticated per-run local HTTP/CONNECT guard proxy (`--proxy-bypass-list=<-loopback>`, `--host-resolver-rules`, pinned-IP DNS anti-rebinding, IPv4/IPv6 non-public blocking, byte cap) + isolated Playwright browser context (manual redirect-hop re-validation, `GET`/`HEAD`/`OPTIONS` only, WebSockets/downloads/popups/service workers blocked).
+- Real-world error classification (`access_restricted`, `rate_limited`, `policy_blocked`, DNS/TLS/timeout/redirect-loop), bounded 2s post-load observation window, and sensitive query-param redaction.
+
+## Phase 2B — Full-Site Crawling & Broken-Link Detection
+
+- Same-origin bounded page crawling and broken-link traversal reusing Phase 2A's centralized network safety policy.
+- Per-link `HEAD` → `GET` probing with redirect validation and transparent skipped-link counts.
 
 ## Phase 3 — SQLite Persistence, Projects & Expanded Check Modules
 

@@ -1,62 +1,39 @@
 # Project Status — SiteLens QA
 
-**Last Updated:** 2026-12-27  
-**Current Milestone:** Phase 0 (Foundation) & Phase 1 (Initial Functional Application) — **Complete (Pending User Review)**
+**Last Updated:** 2026-12-29  
+**Current Milestone:** Phase 2A (Safe Single-Page Real-World Website Testing) — **Complete (Pending User Review & Live Authorized URL Smoke Test)**
 
-## Completed Work
+## Completed Milestones
 
-- **Environment & Repo Foundation (Phase 0):**
-  - Verified Windows 10 Pro environment (`Node.js v26.15.1` Active LTS, `npm 11.21.3`, `Git 2.56.1`, cached Playwright Chromium `1260`).
-  - Initialized npm workspaces monorepo (`packages/shared`, `packages/engine`, `fixtures/demo-site`, `apps/api`, `apps/web`, `tests/e2e`) with single `package-lock.json` (`0` npm audit vulnerabilities).
-  - Configured TypeScript `6.0.3` strict project references, ESLint `10.17.0` + `typescript-eslint` `8.77.0`, Prettier `3.10.3`, Vitest `5.1.2`, and Playwright Test `1.66.1`.
-  - Initialized local Git repository (`main`, local `user.name`: `jbb137`, no remote configured or pushed) with `.gitignore` excluding `node_modules/`, `dist/`, `data/`, `test-results/`, and secrets.
-  - Authored documentation baseline (`README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/PROJECT_STATUS.md`, `docs/TESTING.md`).
+- **Phase 0 & Phase 1 (Committed at `d1215b1` → `84ec282` on `main`, synced with `origin/main`):**
+  - npm workspaces monorepo (`shared`, `engine`, `demo-site`, `api`, `web`, `tests/e2e`), strict TypeScript `6.0.3`, ESLint `10.17.0`, Prettier `3.10.3`, Vitest `5.1.2`, Playwright `1.66.1`.
+  - Controlled local demo fixtures (`/healthy` and `/faulty` on `127.0.0.1:4174`), Express 5 API (`127.0.0.1:3001`), atomic JSON/PNG storage, single-run lock (`409`), dashboard UI, and `.githooks/post-commit` auto-push hook with `SITELENS_SKIP_AUTO_PUSH=1` bypass for agents.
 
-- **Controlled Demo Fixtures (`fixtures/demo-site`):**
-  - Standalone `node:http` server on `127.0.0.1:4174` (supports `port: 0` in tests), `/health` endpoint, explicit `favicon.svg` + `204` on `/favicon.ico`.
-  - `/healthy` (_Northwind Books — Healthy Demo_): Clean baseline (`0` expected findings).
-  - `/faulty` (_Harborline Apparel — Faulty Demo_): Deterministic console error, uncaught `TypeError`, and missing `/assets/missing-hero-banner.png` returning HTTP `404`.
+- **Phase 2A — Safe Single-Page Real-World Website Testing (Uncommitted Working Tree — Awaiting Review):**
+  - **`packages/shared`:** Added pure `src/url-policy.ts` (syntax validation, port/scheme/credential/local-host checks, apex ↔ `www.` redirect-scope helper, sensitive query-param redaction). Extended `models.ts` with backward-compatible `.default(...)` fields (`sourceType`, `targetId: nullable`, `authorizationConfirmed`, `redirectChain`, `scanLimits`, `limitations`, `observationDurationMs`, `redirectCount`, `access_restricted`, `rate_limited`, `policy_blocked`) and union `CreateRunRequestSchema`.
+  - **`packages/engine/src/security`:**
+    - `ip-check.ts`: IPv4/IPv6 CIDR classifier (including IPv4-mapped IPv6, NAT64, 6to4, Teredo, CGNAT, link-local metadata) + single DNS validation rejecting mixed public/private records.
+    - `guard-proxy.ts`: Authenticated per-run local HTTP + HTTPS `CONNECT` forward proxy on `127.0.0.1:0` with `timingSafeEqual` auth, pinned-IP sockets (zero DNS rebinding), method/port enforcement, and byte/connection caps.
+    - `browser-guard.ts`: Hardened Chromium args (`--proxy-bypass-list=<-loopback>`, `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1`, `--disable-quic`), popup closer, WebSocket blocker, `serviceWorkers: 'block'`, `acceptDownloads: false`, manual hop-by-hop top-level redirect validation (loop detection, max `5` hops, apex ↔ `www.` scope), observational method restriction (`GET`/`HEAD`/`OPTIONS`), and request cap (`150`).
+  - **`packages/engine`:** Added bounded post-load observation window (`2s` external / `0.1s` demo), real-world error classification (`401`/`403` → `access_restricted`, `429` → `rate_limited`, DNS/TLS/timeout/redirect-loop), `abortSignal` cancellation, and deduplication of policy-blocked events.
+  - **`apps/api`:** Added `externalScanEnabled` + `externalScanLimits` in config & `/api/health`, synchronous pre-flight URL + DNS validation (`400 URL_POLICY_REJECTED`), `authorized: true` enforcement, redacted URL persistence, and full compatibility with saved Phase 1 JSON records.
+  - **`apps/web`:** Added `Demo Fixtures` | `Website URL` mode switch, URL validation feedback, mandatory ownership/permission checkbox (resets on submit/mode switch/history reopen), scope/limit summary panel, `Controlled Demo Fixture` vs `External Website` badges, redirect chain panel, coverage limitations banner, `Nav` vs `Obs` timing readout, `"No issues detected in the executed checks"` wording, new filter tabs (`Restricted`, `Rate Limited`, `Policy Blocked`), and inline Run History `Demo`/`External` pills (zero overflow at `1144px`).
+  - **Docs:** Added `docs/NETWORK_SAFETY.md`; updated `AGENTS.md`, `README.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/TESTING.md`, and this status file.
 
-- **Reusable Playwright Engine (`packages/engine`):**
-  - Launches isolated Chromium context (`1280×720`) per run with `try / finally` cleanup and explicit timeouts.
-  - Registers `console`, `pageerror`, `response`, and `requestfailed` listeners **before** `page.goto()`.
-  - Distinguishes `executionStatus` (`queued` | `running` | `completed` | `engine_error`) from `siteOutcome` (`null` | `passed` | `issues_found` | `inconclusive`).
-  - Distinguishes HTTP error responses (`http_error`) from transport failures (`network_failure`).
-  - Deduplicates Chromium's synthetic `"Failed to load resource"` console error when a matching network/HTTP error is already recorded for that URL.
-  - Captures real PNG viewport screenshots and marks runs `inconclusive` (never `passed`) if navigation or screenshot evidence fails.
+## Issues Found & Fixed During Phase 2A
 
-- **Local Express 5 API (`apps/api`):**
-  - Bound strictly to `127.0.0.1:3001`; restricts CORS to localhost dev origins.
-  - Endpoints: `GET /api/health` (live demo-site reachability probe), `GET /api/targets`, `POST /api/runs`, `GET /api/runs`, `GET /api/runs/:runId`, `GET /api/runs/:runId/artifacts/:artifactId`.
-  - Enforces Zod allowlist (`healthy-demo` | `faulty-demo`), single-run concurrency lock (`409 Conflict`), structured error responses without stack traces, strict UUID checks + `path.resolve` containment, and atomic JSON/PNG writes with Windows NTFS transient `rename` retry (`EPERM`/`EBUSY`/`EACCES`).
+1. **Playwright `context.route()` redirect gap:** Real-Chromium loop testing caught that `route.fulfill({ response })` for a `302` hands subsequent hops back to Chromium outside `context.route()`. Updated `browser-guard.ts` to follow top-level `3xx` redirects manually hop-by-hop via `route.fetch({ url, maxRedirects: 0 })` so every hop is re-validated.
+2. **Syntax validation port override:** `validateExternalUrlWithDns` called `validateExternalUrlSyntax` without forwarding `options.allowedPorts`, blocking test-server ephemeral ports. Added optional `allowedPorts` parameter and reordered local/private-IP checks before port checks for clearer user error messages.
+3. **ESLint 10 rules:** Replaced control-char regex in `url-policy.ts` with a pure `charCodeAt` loop and removed redundant initial assignment.
+4. **Run History overflow at `1144px`:** Live browser QA caught an `81px` horizontal overflow from the added `Type` column. Moved `Demo`/`External` inline next to the target name and kept mode-switch + `Run Scan` grouped cleanly (`scrollWidth === clientWidth === 822px` verified at `1144px`).
 
-- **Dashboard UI (`apps/web`):**
-  - Light neutral developer-tool theme (`React 19`, `Vite 8`, `Tailwind CSS v4`, `lucide-react`).
-  - Sticky sidebar with live `Local Environment` health widget, `New Scan` and `Run History` active views, and explicitly disabled **Planned** modules.
-  - Scan launcher, live polling (`750ms`), distinct `Passed` / `Issues Found` / `Inconclusive` / `Engine Error` status banners, single-run overview metrics, category-filterable expandable findings with plain-text JSON evidence, and real PNG screenshot viewer with zoom lightbox modal (`Escape` to close).
+## Known Limitations / Not Yet Verified
 
-## Verified Checks (2026-12-27)
+- **No live third-party website has been scanned yet** (automated tests run strictly offline against local fixtures so we never touch unauthorized sites). User should perform a manual smoke test against an authorized public website they own or approve.
+- Phase 2B features intentionally excluded: full-site crawling, broken-link traversal, accessibility, performance audits, cross-browser/device suites, visual diffs, AI, auth, DB migration.
 
-- `npm run check` — **Passed** (`typecheck`, `lint` 0 errors/0 warnings, `format:check`, `vitest run` 4/4 files · 18/18 tests, production `build`).
-- `npm run test:e2e` — **Passed** (1/1 Playwright full-stack dashboard workflow test, 0 console/page errors).
-- Live browser QA via Antigravity browser subagent + multi-state desktop screenshots inspected (`ui-healthy-passed.png`, `ui-faulty-issues.png`, `ui-screenshot-modal.png`, `ui-run-history.png`).
+## Next Steps (Awaiting User Approval)
 
-## Issues Found & Fixed During Phase 1
-
-1. **TypeScript `URL` global in `packages/shared`:** Replaced `new URL()` with a pure string normalizer so `@sitelens/shared` stays free of Node/DOM lib dependencies.
-2. **ESLint 10 `no-useless-assignment`:** Removed redundant initial `= null` assignments in `api.ts` and `page-load.ts`.
-3. **Windows NTFS transient `EPERM` on atomic JSON rename:** Caught by real API integration test during concurrent polling; added bounded retry for `EPERM`/`EBUSY`/`EACCES` in `JsonRunRepository` and a `finished` guard on background step updates.
-4. **Live browser UI polish:** Made sidebar sticky so `Local Environment` stays visible on tall pages, added `whitespace-nowrap` to Run History outcome pills and timestamps, synced the target radio card when inspecting a historical run, and hid the empty-state evidence hint when `findings.length === 0`.
-
-## Known Limitations (Intentional for Phase 1)
-
-- Only the two controlled local demo fixtures (`healthy-demo` and `faulty-demo` on `127.0.0.1:4174`) can be inspected.
-- Single active scan at a time (in-memory lock; returns `409 Conflict` if busy).
-- Local JSON/PNG persistence under `data/` (no SQLite/database migration yet).
-- No AI analysis, user accounts, crawling, cross-browser matrix, accessibility audits, performance vitals, visual diffs, scheduling, or exportable reports yet (planned in `docs/ROADMAP.md`).
-- Note: `npm install` printed a non-blocking npm 11 notice for `esbuild@0.28.2`'s optional postinstall script; Vite, Vitest, and `tsx` run cleanly using esbuild's prebuilt Windows binary.
-
-## Next Steps (Awaiting User Approval — Do Not Auto-Start)
-
-1. User completes manual checks listed in the Phase 0/1 walkthrough.
-2. Review and plan Phase 2: Safe general URL targeting (SSRF/private-IP/redirect protection, explicit authorization checkbox, request limits) and same-origin broken-link detection.
+1. User runs the manual Phase 2A verification steps (including one authorized public website scan).
+2. Create an approved local Git checkpoint commit for Phase 2A (bypassing auto-push unless push is also approved).
+3. Plan Phase 2B (same-origin crawling & broken-link detection) once Phase 2A is signed off.

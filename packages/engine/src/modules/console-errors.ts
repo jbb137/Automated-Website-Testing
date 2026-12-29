@@ -1,4 +1,5 @@
 import type { ConsoleMessage, Page } from 'playwright';
+import { redactSensitiveUrl } from '@sitelens/shared';
 import type { RunContext } from '../context.js';
 import type { CheckModule } from './index.js';
 
@@ -25,7 +26,7 @@ export function createConsoleErrorsModule(): CheckModule {
         const location = msg.location();
         captured.push({
           text: msg.text().slice(0, 2000),
-          url: location.url || context.requestedUrl,
+          url: redactSensitiveUrl(location.url || context.requestedUrl),
           lineNumber: location.lineNumber,
           columnNumber: location.columnNumber,
           timestamp: new Date().toISOString(),
@@ -34,11 +35,11 @@ export function createConsoleErrorsModule(): CheckModule {
     },
     finalize(context: RunContext): void {
       for (const entry of captured) {
-        // Chromium emits a duplicate console error for failed HTTP/network resources.
-        // Skip it only when the network-failures module already captured that exact URL.
+        // Chromium emits a duplicate console error for failed HTTP/network/blocked resources.
+        // Skip it only when network-failures or policy-guard already recorded that exact URL.
         const isDuplicateResourceError =
           entry.text.startsWith(SYNTHETIC_RESOURCE_ERROR_PREFIX) &&
-          context.hasNetworkErrorForUrl(entry.url);
+          (context.hasNetworkErrorForUrl(entry.url) || context.hasPolicyBlockForUrl(entry.url));
 
         if (isDuplicateResourceError) {
           continue;

@@ -35,7 +35,7 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
           <Clock className="mb-2 h-7 w-7 text-slate-400" />
           <div className="text-sm font-semibold text-slate-900">No scans recorded yet</div>
           <p className="mt-1 text-xs text-slate-600">
-            Start a demonstration scan from the New Scan workspace to populate history.
+            Start a demonstration or authorized website scan to populate history.
           </p>
         </div>
       ) : (
@@ -45,11 +45,11 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
               <thead className="bg-slate-50 text-xs font-semibold tracking-wide text-slate-500 uppercase">
                 <tr>
                   <th className="px-4 py-3">Target</th>
-                  <th className="px-4 py-3">Outcome</th>
-                  <th className="px-4 py-3">HTTP</th>
-                  <th className="px-4 py-3">Findings</th>
-                  <th className="px-4 py-3">Duration</th>
-                  <th className="px-4 py-3">Created</th>
+                  <th className="px-3 py-3">Outcome</th>
+                  <th className="px-3 py-3">HTTP</th>
+                  <th className="px-3 py-3">Findings</th>
+                  <th className="px-3 py-3">Duration</th>
+                  <th className="px-3 py-3">Created</th>
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
@@ -59,29 +59,42 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                   return (
                     <tr key={run.id} className="transition hover:bg-slate-50">
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900">{run.targetName}</div>
-                        <div className="font-mono text-[11px] text-slate-500">{run.targetUrl}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-slate-900">{run.targetName}</span>
+                          <span
+                            className={`inline-flex whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ${
+                              run.isControlledFixture
+                                ? 'bg-slate-100 text-slate-600 ring-slate-200'
+                                : 'bg-sky-50 text-sky-800 ring-sky-200'
+                            }`}
+                          >
+                            {run.isControlledFixture ? 'Demo' : 'External'}
+                          </span>
+                        </div>
+                        <div className="max-w-[220px] truncate font-mono text-[11px] text-slate-500">
+                          {run.targetUrl}
+                        </div>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3">
+                      <td className="whitespace-nowrap px-3 py-3">
                         <span
                           className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${badge.className}`}
                         >
                           {badge.label}
                         </span>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
+                      <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-700">
                         {run.httpStatus ?? '—'}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
+                      <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-700">
                         {run.findingCount}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
+                      <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-700">
                         {formatDuration(run.totalDurationMs)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
+                      <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600">
                         {formatTimestamp(run.createdAt)}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
                         <button
                           type="button"
                           onClick={() => onSelectRun(run.id)}

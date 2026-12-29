@@ -24,6 +24,11 @@ export function createRunsRouter(runService: RunService): Router {
 
   router.post('/', async (req, res) => {
     const parsed = CreateRunRequestSchema.parse(req.body);
+    if ('mode' in parsed && parsed.mode === 'url') {
+      const run = await runService.startExternalUrlRun(parsed.url, parsed.authorized);
+      res.status(202).json(run);
+      return;
+    }
     const run = await runService.startDemoRun(parsed.targetId);
     res.status(202).json(run);
   });

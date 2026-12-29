@@ -1,15 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import {
+  DEFAULT_EXTERNAL_SCAN_LIMITS,
   countSeverities,
   emptySeverityCounts,
   getDemoTargetById,
+  redactSensitiveUrl,
   resolveDemoTargetUrl,
   type ArtifactMetadata,
   type DemoTargetId,
   type RunRecord,
   type RunSummary,
+  type ScanLimitsSnapshot,
 } from '@sitelens/shared';
-import { runWebsiteScan, type EngineRunInput, type EngineRunResult } from '@sitelens/engine';
+import {
+  DEFAULT_DEMO_OBSERVATION_MS,
+  runWebsiteScan,
+  validateExternalUrlWithDns,
+  type DnsLookupFn,
+  type EngineRunInput,
+  type EngineRunResult,
+  type UrlPolicyMode,
+} from '@sitelens/engine';
 import { HttpError } from '../middleware/error-handler.js';
 import type { RunRepository } from '../storage/repository.js';
 
@@ -21,6 +32,9 @@ export interface RunServiceOptions {
   navigationTimeoutMs: number;
   screenshotTimeoutMs: number;
   runTimeoutMs: number;
+  externalScanEnabled?: boolean;
+  externalScanLimits?: ScanLimitsSnapshot;
+  lookupFn?: DnsLookupFn;
   scanExecutor?: ScanExecutor;
 }
 
@@ -30,6 +44,9 @@ export class RunService {
   private readonly navigationTimeoutMs: number;
   private readonly screenshotTimeoutMs: number;
   private readonly runTimeoutMs: number;
+  private readonly externalScanEnabled: boolean;
+  private readonly externalScanLimits: ScanLimitsSnapshot;
+  private readonly lookupFn: DnsLookupFn | undefined;
   private readonly scanExecutor: ScanExecutor;
   private activeRunId: string | null = null;
   private activeRunPromise: Promise<void> | null = null;
@@ -40,6 +57,18 @@ export class RunService {
     this.navigationTimeoutMs = options.navigationTimeoutMs;
     this.screenshotTimeoutMs = options.screenshotTimeoutMs;
     this.runTimeoutMs = options.runTimeoutMs;
+    this.externalScanEnabled = options.externalScanEnabled ?? true;
+    this.externalScanLimits = options.externalScanLimits ?? {
+      navigationTimeoutMs: DEFAULT_EXTERNAL_SCAN_LIMITS.navigationTimeoutMs,
+      observationWindowMs: DEFAULT_EXTERNAL_SCAN_LIMITS.observationWindowMs,
+      runTimeoutMs: DEFAULT_EXTERNAL_SCAN_LIMITS.runTimeoutMs,
+      maxRedirects: DEFAULT_EXTERNAL_SCAN_LIMITS.maxRedirects,
+      maxRequests: DEFAULT_EXTERNAL_SCAN_LIMITS.maxRequests,
+      maxTransferBytes: DEFAULT_EXTERNAL_SCAN_LIMITS.maxTransferBytes,
+      allowedMethods: [...DEFAULT_EXTERNAL_SCAN_LIMITS.allowedMethods],
+      allowedPorts: [...DEFAULT_EXTERNAL_SCAN_LIMITS.allowedPorts],
+    };
+    this.lookupFn = options.lookupFn;
     this.scanExecutor = options.scanExecutor ?? runWebsiteScan;
   }
 
@@ -53,7 +82,7 @@ export class RunService {
     }
   }
 
-  async startDemoRun(targetId: DemoTargetId): Promise<RunRecord> {
+  private assertNoActiveRun(): void {
     if (this.activeRunId !== null) {
       throw new HttpError(
         409,
@@ -62,18 +91,30 @@ export class RunService {
         { activeRunId: this.activeRunId },
       );
     }
+  }
+
+  async startDemoRun(targetId: DemoTargetId): Promise<RunRecord> {
+    this.assertNoActiveRun();
 
     const target = getDemoTargetById(targetId);
     const targetUrl = resolveDemoTargetUrl(targetId, this.demoSiteOrigin);
     const runId = randomUUID();
     const createdAt = new Date().toISOString();
+    const demoLimits: ScanLimitsSnapshot = {
+      ...this.externalScanLimits,
+      navigationTimeoutMs: this.navigationTimeoutMs,
+      observationWindowMs: DEFAULT_DEMO_OBSERVATION_MS,
+      runTimeoutMs: this.runTimeoutMs,
+    };
 
     const initialRun: RunRecord = {
       id: runId,
+      sourceType: 'demo_fixture',
       targetId: target.id,
       targetName: target.name,
       targetUrl,
       isControlledFixture: true,
+      authorizationConfirmed: false,
       executionStatus: 'queued',
       siteOutcome: null,
       currentStep: 'Queued for browser execution',
@@ -88,7 +129,12 @@ export class RunService {
         httpStatus: null,
         pageTitle: null,
         loadDurationMs: null,
+        observationDurationMs: 0,
+        redirectCount: 0,
       },
+      redirectChain: [],
+      scanLimits: demoLimits,
+      limitations: [],
       findings: [],
       findingCount: 0,
       severityCounts: emptySeverityCounts(),
@@ -105,11 +151,111 @@ export class RunService {
       throw error;
     }
 
-    this.activeRunPromise = this.executeRunInBackground(initialRun);
+    this.activeRunPromise = this.executeRunInBackground(
+      initialRun,
+      targetUrl,
+      'allow_demo_origin',
+      demoLimits,
+    );
     return initialRun;
   }
 
-  private async executeRunInBackground(initialRun: RunRecord): Promise<void> {
+  async startExternalUrlRun(rawUrl: string, authorized: boolean): Promise<RunRecord> {
+    if (!this.externalScanEnabled) {
+      throw new HttpError(
+        503,
+        'EXTERNAL_SCANS_DISABLED',
+        'External website scanning is currently disabled by server configuration.',
+      );
+    }
+
+    if (!authorized) {
+      throw new HttpError(
+        400,
+        'AUTHORIZATION_REQUIRED',
+        'You must confirm that you own or have explicit permission to scan this website.',
+      );
+    }
+
+    this.assertNoActiveRun();
+
+    // Synchronous pre-flight validation + DNS check before queueing or launching Chromium.
+    const validation = await validateExternalUrlWithDns(rawUrl, {
+      allowedPorts: this.externalScanLimits.allowedPorts,
+      lookupFn: this.lookupFn,
+    });
+
+    if (!validation.ok) {
+      throw new HttpError(400, 'URL_POLICY_REJECTED', validation.reason, {
+        reasonCode: validation.code,
+      });
+    }
+
+    // Re-check lock after DNS await so two simultaneous external requests cannot race.
+    this.assertNoActiveRun();
+
+    const runId = randomUUID();
+    const createdAt = new Date().toISOString();
+    const redactedTargetUrl = redactSensitiveUrl(validation.url.toString());
+
+    const initialRun: RunRecord = {
+      id: runId,
+      sourceType: 'custom_url',
+      targetId: null,
+      targetName: validation.hostname,
+      targetUrl: redactedTargetUrl,
+      isControlledFixture: false,
+      authorizationConfirmed: true,
+      executionStatus: 'queued',
+      siteOutcome: null,
+      currentStep: 'Queued for guarded external browser scan',
+      createdAt,
+      startedAt: null,
+      completedAt: null,
+      totalDurationMs: null,
+      page: {
+        requestedUrl: redactedTargetUrl,
+        finalUrl: null,
+        navigationSucceeded: false,
+        httpStatus: null,
+        pageTitle: null,
+        loadDurationMs: null,
+        observationDurationMs: 0,
+        redirectCount: 0,
+      },
+      redirectChain: [],
+      scanLimits: this.externalScanLimits,
+      limitations: [],
+      findings: [],
+      findingCount: 0,
+      severityCounts: emptySeverityCounts(),
+      artifacts: [],
+      engineError: null,
+    };
+
+    this.activeRunId = runId;
+    try {
+      await this.repository.createRun(initialRun);
+    } catch (error) {
+      this.activeRunId = null;
+      throw error;
+    }
+
+    this.activeRunPromise = this.executeRunInBackground(
+      initialRun,
+      validation.url.toString(),
+      'strict_public',
+      this.externalScanLimits,
+    );
+    return initialRun;
+  }
+
+  private async executeRunInBackground(
+    initialRun: RunRecord,
+    executionUrl: string,
+    urlPolicy: UrlPolicyMode,
+    limits: ScanLimitsSnapshot,
+  ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
       ...initialRun,
@@ -134,10 +280,14 @@ export class RunService {
 
       const engineResult = await this.scanExecutor({
         runId: initialRun.id,
-        targetUrl: initialRun.targetUrl,
-        navigationTimeoutMs: this.navigationTimeoutMs,
+        targetUrl: executionUrl,
+        urlPolicy,
+        navigationTimeoutMs: limits.navigationTimeoutMs,
+        observationWindowMs: limits.observationWindowMs,
         screenshotTimeoutMs: this.screenshotTimeoutMs,
-        runTimeoutMs: this.runTimeoutMs,
+        runTimeoutMs: limits.runTimeoutMs,
+        limits,
+        lookupFn: this.lookupFn,
         onStep: persistStep,
       });
 
@@ -192,6 +342,9 @@ export class RunService {
         completedAt: engineResult.completedAt,
         totalDurationMs: engineResult.totalDurationMs,
         page: engineResult.page,
+        redirectChain: engineResult.redirectChain,
+        scanLimits: engineResult.scanLimits,
+        limitations: engineResult.limitations,
         findings,
         findingCount: findings.length,
         severityCounts: countSeverities(findings),

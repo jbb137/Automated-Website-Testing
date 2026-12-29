@@ -17,6 +17,9 @@ const FILTER_OPTIONS: readonly { key: FilterKey; label: string }[] = [
   { key: 'http_error', label: 'HTTP Errors' },
   { key: 'network_failure', label: 'Network' },
   { key: 'navigation', label: 'Navigation' },
+  { key: 'access_restricted', label: 'Restricted' },
+  { key: 'rate_limited', label: 'Rate Limited' },
+  { key: 'policy_blocked', label: 'Policy Blocked' },
   { key: 'evidence_error', label: 'Evidence' },
 ];
 
@@ -33,12 +36,17 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
     return map;
   }, [findings]);
 
+  const effectiveFilter =
+    selectedFilter !== 'all' && (countsByCategory.get(selectedFilter) ?? 0) === 0
+      ? 'all'
+      : selectedFilter;
+
   const visibleFindings = useMemo(() => {
-    if (selectedFilter === 'all') {
+    if (effectiveFilter === 'all') {
       return findings;
     }
-    return findings.filter((item) => item.category === selectedFilter);
-  }, [findings, selectedFilter]);
+    return findings.filter((item) => item.category === effectiveFilter);
+  }, [findings, effectiveFilter]);
 
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => {
@@ -72,7 +80,7 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
             (opt) => opt.key === 'all' || (countsByCategory.get(opt.key) ?? 0) > 0,
           ).map((option) => {
             const count = countsByCategory.get(option.key) ?? 0;
-            const active = selectedFilter === option.key;
+            const active = effectiveFilter === option.key;
             return (
               <button
                 key={option.key}
@@ -105,12 +113,14 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
           <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 px-6 py-10 text-center">
             <CheckCircle2 className="mb-2 h-7 w-7 text-emerald-600" />
             <div className="text-sm font-semibold text-slate-900">
-              {isRunning ? 'Collecting browser events...' : 'No issues detected'}
+              {isRunning
+                ? 'Collecting browser events...'
+                : 'No issues detected in the executed checks'}
             </div>
             <p className="mt-1 max-w-md text-xs text-slate-600">
               {isRunning
-                ? 'Console errors, uncaught exceptions, and failed requests will appear here once collected.'
-                : 'Console output, runtime JavaScript exceptions, and HTTP/network requests were clean during this inspection.'}
+                ? 'Console errors, uncaught exceptions, failed requests, and policy events will appear here.'
+                : 'Console output, uncaught exceptions, and observed HTTP/network requests did not trigger findings during the inspection window.'}
             </p>
           </div>
         ) : visibleFindings.length === 0 ? (

@@ -92,9 +92,16 @@ export async function fetchRun(runId: string): Promise<RunRecord> {
   return requestJson(`/api/runs/${encodeURIComponent(runId)}`, RunRecordSchema);
 }
 
-export async function createRun(targetId: DemoTargetId): Promise<RunRecord> {
+export async function createDemoRun(targetId: DemoTargetId): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
-    body: JSON.stringify({ targetId }),
+    body: JSON.stringify({ mode: 'demo', targetId }),
+  });
+}
+
+export async function createExternalUrlRun(url: string, authorized: true): Promise<RunRecord> {
+  return requestJson('/api/runs', RunRecordSchema, {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'url', url, authorized }),
   });
 }

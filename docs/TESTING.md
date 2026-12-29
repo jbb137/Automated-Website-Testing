@@ -2,17 +2,18 @@
 
 ## Philosophy
 
-Tests verify real behavior against real local HTTP servers and real Chromium — never mocked-away engine results or weakened assertions.
+Tests verify real behavior against real local HTTP servers and real Chromium — never mocked-away engine results or weakened assertions. Automated tests never hit arbitrary third-party websites.
 
 ## Test Layers
 
-| Layer                        | Location                        | Runner                             | What It Verifies                                                                                                                                                                                        |
-| ---------------------------- | ------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Schema & Contract Unit Tests | `packages/shared/src/*.test.ts` | Vitest                             | Zod schemas, UUID validators, `DEMO_TARGETS` allowlist, rejection of arbitrary URLs                                                                                                                     |
-| Engine Integration Tests     | `packages/engine/src/*.test.ts` | Vitest + real Chromium             | Navigation, early listener capture, console errors, uncaught exceptions, HTTP 404 vs. transport `requestfailed`, PNG screenshot validity, timeout/error handling, browser cleanup                       |
-| API Integration Tests        | `apps/api/src/*.test.ts`        | Vitest + Supertest + real engine   | `/api/health`, `/api/targets`, `POST /api/runs` validation (`400`), duplicate lock (`409`), polling to terminal state, PNG artifact streaming (`nosniff`), path-traversal rejection, persistence reload |
-| Frontend Component Tests     | `apps/web/src/*.test.tsx`       | Vitest + Testing Library (`jsdom`) | Loading, empty, passed, issues-found, engine-error, and API-offline states; category filters; launcher interaction                                                                                      |
-| End-to-End Dashboard Test    | `tests/e2e/*.spec.ts`           | Playwright Test                    | Full user flow: dashboard health → Healthy Demo scan → Faulty Demo scan → screenshot display → Run History persistence                                                                                  |
+| Layer                          | Location                                                       | Runner                             | What It Verifies                                                                                                                                                                                                                                                                     |
+| ------------------------------ | -------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Schema & URL Policy Unit Tests | `packages/shared/src/*.test.ts`                                | Vitest                             | Zod schemas, UUID validators, `DEMO_TARGETS`, URL syntax validation, apex ↔ `www.` scope, query redaction, Phase 1 legacy JSON compatibility                                                                                                                                         |
+| Guard Proxy & Security Tests   | `packages/engine/src/security/guard-proxy.test.ts`             | Vitest + real Chromium             | IPv4/IPv6/IPv4-mapped/NAT64 blocking, mixed DNS rejection, HTTP `407` proxy auth, loopback bypass prevention (`0` hits on local server), DNS-rebinding prevention                                                                                                                    |
+| Engine Integration Tests       | `packages/engine/src/runner.test.ts`, `phase2a-engine.test.ts` | Vitest + real Chromium             | Healthy/Faulty fixtures, `requestfailed` vs `http_error`, delayed JS errors during observation window, `403`/`429` classification, browser-initiated `fetch`/`img`/`iframe` blocking, redirect chains/loops/cross-domain blocks, `POST` blocking, request cap, `abortSignal` cleanup |
+| API Integration Tests          | `apps/api/src/*.test.ts`                                       | Vitest + Supertest + real engine   | `/api/health`, `/api/targets`, `POST /api/runs` (demo & external URL), `authorized: true` requirement, `URL_POLICY_REJECTED` (`400`), duplicate lock (`409`), PNG streaming (`nosniff`), query redaction, Phase 1 JSON backward compatibility                                        |
+| Frontend Component Tests       | `apps/web/src/*.test.tsx`                                      | Vitest + Testing Library (`jsdom`) | Demo & Website URL mode switching, validation & checkbox gating, `External Website` badge, redirect chain/limitations display, `Policy Blocked` tab, `engine_error`, API-offline state                                                                                               |
+| End-to-End Dashboard Test      | `tests/e2e/*.spec.ts`                                          | Playwright Test                    | Full workflow: health → Healthy scan → Faulty scan → expand evidence → filter → modal → Website URL loopback rejection → mode isolation → Run History `Demo` badge & reload persistence                                                                                              |
 
 ## Controlled Demonstration Fixture Expectations
 
@@ -21,11 +22,12 @@ Tests verify real behavior against real local HTTP servers and real Chromium —
 | `healthy-demo` | `http://127.0.0.1:4174/healthy` | `completed`                | `passed`               | `200`                | `0` findings                                                                                                                               | Valid PNG (`1280×720`)         |
 | `faulty-demo`  | `http://127.0.0.1:4174/faulty`  | `completed`                | `issues_found`         | `200`                | `3` findings: `console_error` (medium), `uncaught_exception` (high), `http_error` HTTP `404` on `/assets/missing-hero-banner.png` (medium) | Valid PNG showing broken image |
 
-Note: `packages/engine/src/runner.test.ts` also spins up temporary in-test HTTP endpoints (not exposed in `DEMO_TARGETS`) to test:
+Note: `packages/engine/src/runner.test.ts` and `phase2a-engine.test.ts` spin up temporary in-test HTTP endpoints (not exposed in `DEMO_TARGETS`) to test:
 
-- A socket-destroyed request (`requestfailed` transport failure → `network_failure`).
-- An unreachable port / navigation failure (`inconclusive`, never `passed`).
-- A simulated engine failure inside screenshot capture (`evidence_error` → `inconclusive`).
+- Socket-destroyed transport failure (`requestfailed` → `network_failure`).
+- Unreachable port (`inconclusive`, never `passed`) and simulated screenshot failure (`evidence_error` → `inconclusive`).
+- Delayed JS errors during bounded observation window (`2s` external default).
+- `401`/`403` (`access_restricted`), `429` (`rate_limited`), `POST` block (`policy_blocked`), redirect chains/loops/cross-domain blocks, request cap, and `abortSignal` cancellation.
 
 ## Commands
 
@@ -40,18 +42,14 @@ npm run test
 npm run test:e2e
 ```
 
-## Manual Verification Checklist
+## Manual Verification Checklist (Phase 2A)
 
 1. Run `npm run dev` and open http://127.0.0.1:5173.
-2. Confirm the sidebar Health Indicator shows **API Online** and **Demo Site Ready**.
-3. Select **Healthy Storefront Demo** and click **Run Scan**:
-   - Status transitions `Running` → `Passed`.
-   - HTTP Status `200 OK`, title `Northwind Books — Healthy Demo`, `0` findings.
-   - Real storefront screenshot renders cleanly and expands when clicked.
-4. Select **Faulty Diagnostics Demo** and click **Run Scan**:
-   - Status transitions `Running` → `Issues Found`.
-   - `3` findings appear: `console_error`, `uncaught_exception`, and `http_error` (`404`).
-   - Category filter tabs filter accurately; expanding a finding reveals structured evidence.
-   - Screenshot shows the broken image matching the HTTP `404` finding.
-5. Open **Run History** and confirm both runs appear and can be reopened.
-6. Refresh the page and confirm Run History persists from `data/runs/`.
+2. Confirm sidebar shows `Local Alpha · Phase 2A` and bottom-left **Local Environment** shows **Online** and **Ready**.
+3. Run **Healthy Storefront Demo** → confirm `Passed`, `Controlled Demo Fixture`, `Nav: ... · Obs: ...`, `"No issues detected in the executed checks"`, and Northwind Books screenshot.
+4. Run **Faulty Diagnostics Demo** → confirm `Issues Found`, `3` findings, category filters, JSON evidence expansion, and broken-image screenshot.
+5. Switch to **Website URL** mode:
+   - Enter `http://127.0.0.1:4174/healthy` → confirm red validation error and **Run Scan** stays disabled even if checked.
+   - Enter `https://your-authorized-site.com` (a public site you own or have explicit permission to scan) → check authorization box → click **Run Scan**.
+   - Confirm `External Website` badge, redirect chain (if redirected), coverage notes/limitations, findings (if any), and genuine screenshot.
+6. Open **Run History** → confirm inline `Demo` and `External` pills, zero horizontal clipping at laptop widths, old Phase 1 records still load, and refreshing preserves history.
