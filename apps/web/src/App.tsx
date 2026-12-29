@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
+  CrawlConfig,
   DemoTarget,
   DemoTargetId,
   HealthResponse,
   RunRecord,
   RunSummary,
 } from '@sitelens/shared';
-import type { ScanMode } from './components/ScanLauncher.js';
+import type { CrawlSourceMode, ScanMode } from './components/ScanLauncher.js';
 import { Sidebar, type ActiveRoute } from './components/Sidebar.js';
 import {
   ApiRequestError,
+  cancelRunRequest,
+  createCrawlExternalRun,
+  createCrawlFixtureRun,
   createDemoRun,
   createExternalUrlRun,
   fetchHealth,
@@ -24,8 +28,21 @@ const POLL_INTERVAL_MS = 750;
 const HEALTH_POLL_INTERVAL_MS = 10_000;
 
 function isTerminal(run: RunRecord): boolean {
-  return run.executionStatus === 'completed' || run.executionStatus === 'engine_error';
+  return (
+    run.executionStatus === 'completed' ||
+    run.executionStatus === 'cancelled' ||
+    run.executionStatus === 'interrupted' ||
+    run.executionStatus === 'engine_error'
+  );
 }
+
+const DEFAULT_CRAWL_CONFIG: CrawlConfig = {
+  preset: 'quick',
+  maxPages: 10,
+  maxDepth: 2,
+  checkBrokenLinks: true,
+  captureScreenshots: true,
+};
 
 export function App() {
   const [activeRoute, setActiveRoute] = useState<ActiveRoute>('scan');
@@ -41,11 +58,15 @@ export function App() {
   const [externalUrl, setExternalUrl] = useState('');
   const [authorizationChecked, setAuthorizationChecked] = useState(false);
 
+  const [crawlSourceMode, setCrawlSourceMode] = useState<CrawlSourceMode>('fixture');
+  const [crawlConfig, setCrawlConfig] = useState<CrawlConfig>(DEFAULT_CRAWL_CONFIG);
+
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   const [activeRun, setActiveRun] = useState<RunRecord | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [conflictRunId, setConflictRunId] = useState<string | null>(null);
 
@@ -139,6 +160,7 @@ export function App() {
         }
         setActiveRun(updated);
         if (isTerminal(updated)) {
+          setIsCancelling(false);
           void refreshHistory();
           void refreshHealth();
         }
@@ -171,13 +193,19 @@ export function App() {
   const handleRunScan = async () => {
     setActionError(null);
     setConflictRunId(null);
+    setIsCancelling(false);
     setIsSubmitting(true);
     try {
-      const created =
-        scanMode === 'demo'
-          ? await createDemoRun(selectedTargetId)
-          : await createExternalUrlRun(externalUrl.trim(), true);
-      if (scanMode === 'url') {
+      let created: RunRecord;
+      if (scanMode === 'demo') {
+        created = await createDemoRun(selectedTargetId);
+      } else if (scanMode === 'url') {
+        created = await createExternalUrlRun(externalUrl.trim(), true);
+        setAuthorizationChecked(false);
+      } else if (crawlSourceMode === 'fixture') {
+        created = await createCrawlFixtureRun('multipage-demo', crawlConfig);
+      } else {
+        created = await createCrawlExternalRun(externalUrl.trim(), true, crawlConfig);
         setAuthorizationChecked(false);
       }
       setActiveRun(created);
@@ -194,13 +222,37 @@ export function App() {
     }
   };
 
+  const handleCancelScan = async () => {
+    if (!activeRun || isTerminal(activeRun)) return;
+    setActionError(null);
+    setIsCancelling(true);
+    try {
+      const updated = await cancelRunRequest(activeRun.id);
+      setActiveRun(updated);
+    } catch (error: unknown) {
+      setIsCancelling(false);
+      setActionError(error instanceof Error ? error.message : 'Failed to cancel active scan.');
+    }
+  };
+
   const handleOpenRunById = async (runId: string) => {
     setActionError(null);
     setConflictRunId(null);
+    setIsCancelling(false);
     try {
       const loaded = await fetchRun(runId);
       setActiveRun(loaded);
-      if (loaded.sourceType === 'custom_url') {
+      if (loaded.scanKind === 'site_crawl') {
+        setScanMode('crawl');
+        setCrawlSourceMode(loaded.isControlledFixture ? 'fixture' : 'url');
+        if (!loaded.isControlledFixture) {
+          setExternalUrl(loaded.targetUrl);
+        }
+        if (loaded.crawlConfig) {
+          setCrawlConfig(loaded.crawlConfig);
+        }
+        setAuthorizationChecked(false);
+      } else if (loaded.sourceType === 'custom_url') {
         setScanMode('url');
         setExternalUrl(loaded.targetUrl);
         setAuthorizationChecked(false);
@@ -245,16 +297,18 @@ export function App() {
             </div>
           )}
 
-          {health && !health.demoSiteAvailable && scanMode === 'demo' && (
-            <div
-              role="alert"
-              className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
-            >
-              <strong>Demo fixture server unavailable:</strong> Could not reach{' '}
-              <code className="text-xs">{health.demoSiteOrigin}</code>. Start the demo server via{' '}
-              <code className="text-xs">npm run dev</code> before launching a demonstration scan.
-            </div>
-          )}
+          {health &&
+            !health.demoSiteAvailable &&
+            (scanMode === 'demo' || (scanMode === 'crawl' && crawlSourceMode === 'fixture')) && (
+              <div
+                role="alert"
+                className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+              >
+                <strong>Demo fixture server unavailable:</strong> Could not reach{' '}
+                <code className="text-xs">{health.demoSiteOrigin}</code>. Start the demo server via{' '}
+                <code className="text-xs">npm run dev</code> before launching a demonstration scan.
+              </div>
+            )}
 
           {activeRoute === 'scan' ? (
             <ScanWorkspace
@@ -267,17 +321,27 @@ export function App() {
               onExternalUrlChange={setExternalUrl}
               authorizationChecked={authorizationChecked}
               onAuthorizationCheckedChange={setAuthorizationChecked}
+              crawlSourceMode={crawlSourceMode}
+              onCrawlSourceModeChange={setCrawlSourceMode}
+              crawlConfig={crawlConfig}
+              onCrawlConfigChange={setCrawlConfig}
               externalScanEnabled={health?.externalScanEnabled ?? false}
+              siteCrawlEnabled={health?.siteCrawlEnabled ?? false}
               externalScanLimits={health?.externalScanLimits ?? null}
               onRunScan={() => {
                 void handleRunScan();
               }}
+              onCancelScan={() => {
+                void handleCancelScan();
+              }}
+              isCancelling={isCancelling}
               activeRun={activeRun}
               isScanning={isScanning}
               isSubmitting={isSubmitting}
               canRunDemo={canRunDemo}
               apiOnline={apiOnline}
               demoSiteOrigin={health?.demoSiteOrigin ?? null}
+              demoSiteAvailable={health?.demoSiteAvailable ?? false}
               actionError={actionError}
               conflictRunId={conflictRunId}
               onOpenRunById={(id) => {

@@ -1,9 +1,17 @@
 import { AlertCircle, Radar } from 'lucide-react';
-import type { DemoTarget, DemoTargetId, RunRecord, ScanLimitsSnapshot } from '@sitelens/shared';
+import type {
+  CrawlConfig,
+  DemoTarget,
+  DemoTargetId,
+  RunRecord,
+  ScanLimitsSnapshot,
+} from '@sitelens/shared';
+import { CrawlProgressPanel } from '../components/CrawlProgressPanel.js';
+import { CrawlResultsView } from '../components/CrawlResultsView.js';
 import { FindingsList } from '../components/FindingsList.js';
 import { ResultsOverview } from '../components/ResultsOverview.js';
 import { RunStatusBanner } from '../components/RunStatusBanner.js';
-import { ScanLauncher, type ScanMode } from '../components/ScanLauncher.js';
+import { ScanLauncher, type CrawlSourceMode, type ScanMode } from '../components/ScanLauncher.js';
 import { ScreenshotViewer } from '../components/ScreenshotViewer.js';
 
 interface ScanWorkspaceProps {
@@ -16,15 +24,23 @@ interface ScanWorkspaceProps {
   onExternalUrlChange: (url: string) => void;
   authorizationChecked: boolean;
   onAuthorizationCheckedChange: (checked: boolean) => void;
+  crawlSourceMode: CrawlSourceMode;
+  onCrawlSourceModeChange: (source: CrawlSourceMode) => void;
+  crawlConfig: CrawlConfig;
+  onCrawlConfigChange: (config: CrawlConfig) => void;
   externalScanEnabled: boolean;
+  siteCrawlEnabled: boolean;
   externalScanLimits: ScanLimitsSnapshot | null;
   onRunScan: () => void;
+  onCancelScan: () => void;
+  isCancelling: boolean;
   activeRun: RunRecord | null;
   isScanning: boolean;
   isSubmitting: boolean;
   canRunDemo: boolean;
   apiOnline: boolean;
   demoSiteOrigin: string | null;
+  demoSiteAvailable: boolean;
   actionError: string | null;
   conflictRunId: string | null;
   onOpenRunById: (runId: string) => void;
@@ -41,15 +57,23 @@ export function ScanWorkspace({
   onExternalUrlChange,
   authorizationChecked,
   onAuthorizationCheckedChange,
+  crawlSourceMode,
+  onCrawlSourceModeChange,
+  crawlConfig,
+  onCrawlConfigChange,
   externalScanEnabled,
+  siteCrawlEnabled,
   externalScanLimits,
   onRunScan,
+  onCancelScan,
+  isCancelling,
   activeRun,
   isScanning,
   isSubmitting,
   canRunDemo,
   apiOnline,
   demoSiteOrigin,
+  demoSiteAvailable,
   actionError,
   conflictRunId,
   onOpenRunById,
@@ -63,8 +87,8 @@ export function ScanWorkspace({
       <div>
         <h1 className="text-xl font-bold tracking-tight text-slate-900">Website Inspection</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Run deterministic single-page Playwright checks against controlled local fixtures or
-          authorized public websites.
+          Run deterministic Playwright checks against controlled fixtures, authorized single pages,
+          or bounded multi-page websites with broken-link detection.
         </p>
       </div>
 
@@ -104,14 +128,23 @@ export function ScanWorkspace({
           onExternalUrlChange={onExternalUrlChange}
           authorizationChecked={authorizationChecked}
           onAuthorizationCheckedChange={onAuthorizationCheckedChange}
+          crawlSourceMode={crawlSourceMode}
+          onCrawlSourceModeChange={onCrawlSourceModeChange}
+          crawlConfig={crawlConfig}
+          onCrawlConfigChange={onCrawlConfigChange}
           externalScanEnabled={externalScanEnabled}
+          siteCrawlEnabled={siteCrawlEnabled}
           externalScanLimits={externalScanLimits}
           onRunScan={onRunScan}
+          onCancelScan={onCancelScan}
+          canCancel={isScanning && activeRun !== null}
+          isCancelling={isCancelling}
           isScanning={isScanning}
           isSubmitting={isSubmitting}
           canRunDemo={canRunDemo}
           apiOnline={apiOnline}
           demoSiteOrigin={demoSiteOrigin}
+          demoSiteAvailable={demoSiteAvailable}
         />
       )}
 
@@ -122,14 +155,33 @@ export function ScanWorkspace({
           </div>
           <h2 className="text-sm font-semibold text-slate-900">Ready to run your first scan</h2>
           <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-600">
-            Choose a controlled demonstration fixture or switch to <strong>Website URL</strong> to
-            inspect an authorized public page. Real findings and a Chromium screenshot will appear
-            here.
+            Choose a controlled fixture, switch to <strong>Website URL</strong> for a single page,
+            or select <strong>Site Crawl</strong> for multi-page inspection and broken-link checks.
           </p>
+        </div>
+      ) : activeRun.scanKind === 'site_crawl' ? (
+        <div className="space-y-4">
+          <RunStatusBanner
+            run={activeRun}
+            onCancel={isScanning ? onCancelScan : undefined}
+            isCancelling={isCancelling}
+          />
+          {isScanning && activeRun.crawlProgress && (
+            <CrawlProgressPanel
+              progress={activeRun.crawlProgress}
+              limits={activeRun.crawlLimits}
+              currentStep={activeRun.currentStep}
+            />
+          )}
+          <CrawlResultsView key={activeRun.id} run={activeRun} isRunning={isScanning} />
         </div>
       ) : (
         <div className="space-y-4">
-          <RunStatusBanner run={activeRun} />
+          <RunStatusBanner
+            run={activeRun}
+            onCancel={isScanning ? onCancelScan : undefined}
+            isCancelling={isCancelling}
+          />
           <ResultsOverview run={activeRun} />
           <div className="grid gap-4 xl:grid-cols-12">
             <div className="xl:col-span-7">

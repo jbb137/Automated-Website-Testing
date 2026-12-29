@@ -75,11 +75,12 @@ flowchart LR
 
 Three orthogonal fields prevent engine errors, scanner-induced blocks, and incomplete pages from masquerading as website defects:
 
-| Field                | Allowed Values                                             | Meaning                                              |
-| -------------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
-| `executionStatus`    | `queued`, `running`, `completed`, `engine_error`           | Status of the testing engine itself                  |
-| `siteOutcome`        | `null`, `passed`, `issues_found`, `inconclusive`           | Overall inspection outcome (only set once terminal)  |
-| `inspectionCoverage` | `full`, `partial`, `blocked`, `unusable`, `legacy_unknown` | Whether the intended page was meaningfully inspected |
+| Field | Allowed Values | Meaning |
+| ----- | -------------- | ------- |
+
+- **`executionStatus`** | `queued`, `running`, `completed`, `cancelled`, `interrupted`, `engine_error` | Status of the testing engine / orchestration |
+  | `siteOutcome` | `null`, `passed`, `issues_found`, `inconclusive` | Overall inspection outcome (only set once terminal) |
+  | `inspectionCoverage` | `full`, `partial`, `blocked`, `unusable`, `legacy_unknown` | Whether the intended page was meaningfully inspected |
 
 Every finding also carries a complementary **`classification`** alongside its technical `category`:
 
@@ -117,13 +118,39 @@ Every finding also carries a complementary **`classification`** alongside its te
 | `console_error`      | `console.error(...)` output                                            | `medium`                                                         |
 | `evidence_error`     | Screenshot capture failed                                              | `high`                                                           |
 
-## API Endpoints
+## Phase 2B Architecture Additions (Multi-Page Crawling & Broken-Link Detection)
 
-- `GET /api/health` — Live server health, active run ID, and real demo fixture reachability probe.
-- `GET /api/targets` — Authorized Phase 1 demo targets.
-- `POST /api/runs` — Queue and execute a demo scan (`202 Accepted`, `400` invalid target, `409` scan already running).
+### Crawler & Link-Checking Modules (`packages/engine/src/crawl/`)
+
+- **`url-normalizer.ts`** — Derives strict **exact origin + starting path prefix** scope (no automatic `www.` ↔ apex or subdomain expansion). Resolves relative links against `document.baseURI` (honoring post-redirect `window.location` and `<base href>`), strips `#fragments`, normalizes scheme/host casing & default ports, and preserves trailing slashes conservatively.
+- **`exclusions.ts`** — Conservatively skips `mailto:`/`tel:`/`javascript:`, `<a download>`, non-HTML extensions, auth/account/state-changing path segments (`logout`, `login`, `delete`, `checkout`, etc.), sensitive tokens/params, query-string links (default anti-explosion & safety policy), and out-of-scope URLs.
+- **`robots.ts`** — Zero-dependency `robots.txt` fetcher (`guarded-fetch.ts`) supporting `User-agent: *` and `SiteLensQA`, longest-match `Allow`/`Disallow`, basic `*`/`$`, and clamped `Crawl-delay`. Politeness layer only — never replaces explicit user authorization.
+- **`link-extractor.ts`** — Extracts up to 500 `<a href>` elements and `document.baseURI` from the live rendered page.
+- **`link-checker.ts`** — Reuses crawled page results (`reusedFromPageInspection: true`, zero duplicate probing) and checks remaining unique internal links via `guarded-fetch.ts`: `HEAD` first, with one safe `GET` confirmation (≤ 64 KB) on `400`, `403`, `404`, `405`, `410`, `5xx`, or transport errors. Classifies into 10 distinct statuses and groups duplicate broken destinations while preserving every source page reference.
+- **`crawler.ts`** — Deterministic sequential BFS orchestrator sharing **one** `guard-proxy`, **one** Chromium `Browser`, and **one** `CrawlBudget` across the entire crawl, while creating a fresh isolated `BrowserContext` + `Page` per crawled page via `inspectPageInBrowser()`. Tracks redirect aliases to avoid re-crawling targets, stops immediately on HTTP `429` or cancellation, and never lets a single failed page crash the crawl.
+
+### Redirect Handoff Fix (`browser-guard.ts` + `page-load.ts`)
+
+Instead of calling `route.fulfill({ response })` directly onto the original URL (which left Chromium's `window.location` stuck at the pre-redirect path), `browser-guard.ts` validates every top-level `3xx` hop via `route.fetch({ maxRedirects: 0 })`, records the hop, marks the aborted URL as an internal handoff, and hands the validated target URL back to `runPageLoadCheck()` for a fresh `page.goto(nextUrl)`. Chromium now genuinely lands on the final URL, fixing relative links, relative assets, `document.baseURI`, and `<base href>` resolution without mutating HTML or weakening hop validation.
+
+### Parent / Child Persistence (`data/`)
+
+- `data/runs/<runId>.json` — Compact parent `RunRecord` (single history entry per crawl with `crawlConfig`, `crawlLimits`, `crawlProgress`, `terminationReason`, `crawlPages` summaries, `linkSummary`, and deduplicated aggregated findings).
+- `data/crawl-pages/<runId>/<pageId>.json` — Full child `CrawlPageRecord` (findings, evidence, `renderSignals`, `redirectChain`, `baseUri`, screenshot reference).
+- `data/crawl-pages/<runId>/links.json` — Full grouped `LinkCheckGroup[]`, `skippedLinks[]`, and `outOfScopeLinks[]`.
+- `data/artifacts/<runId>/<artifactId>.png` — Viewport PNG screenshots (25 MB crawl cap).
+- All 34+ pre-2B records load unchanged as `scanKind: 'single_page'` (and `Legacy` if pre-2A.1).
+
+### API Endpoints
+
+- `GET /api/health` — Live server health, active run ID, `externalScanEnabled`, `siteCrawlEnabled`, and real demo fixture reachability probe.
+- `GET /api/targets` — Authorized single-page demo targets (`healthy-demo`, `faulty-demo`).
+- `POST /api/runs` — Queue and execute `mode: 'demo'`, `mode: 'url'`, `mode: 'crawl'` (`url` + `authorized: true` or `fixtureId: 'multipage-demo'`), or legacy `{ targetId }` (`202 Accepted`, `400` invalid/rejected, `409` scan active).
+- `POST /api/runs/:runId/cancel` — Abort the active run, trigger resource cleanup, preserve completed pages, and mark `executionStatus: 'cancelled'` (`siteOutcome: 'inconclusive'` if partial pages exist).
 - `GET /api/runs` — List persisted run summaries (newest first).
-- `GET /api/runs/:runId` — Fetch full run record including findings and artifact metadata.
+- `GET /api/runs/:runId` — Fetch full run record.
+- `GET /api/runs/:runId/pages/:pageId` — Fetch full child `CrawlPageRecord`.
+- `GET /api/runs/:runId/links` — Fetch grouped broken-link & skipped inventory (optional `?status=` and `?q=`).
 - `GET /api/runs/:runId/artifacts/:artifactId` — Stream PNG screenshot (`image/png`, `X-Content-Type-Options: nosniff`).
 
 ## Future Database Migration Path

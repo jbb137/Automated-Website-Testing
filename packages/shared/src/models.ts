@@ -1,6 +1,18 @@
 import { z } from 'zod';
-import { DemoTargetIdSchema, DemoTargetSchema } from './targets.js';
+import {
+  CrawlConfigSchema,
+  CrawlLimitsSnapshotSchema,
+  CrawlProgressSchema,
+  LinkCheckGroupSchema,
+  LinkCheckSummarySchema,
+  ScanKindSchema,
+  TerminationReasonSchema,
+} from './crawl.js';
+import { RedirectHopSchema } from './models-primitives.js';
+import { DemoTargetIdSchema, DemoTargetSchema, MultiPageFixtureIdSchema } from './targets.js';
 import { MAX_EXTERNAL_URL_LENGTH } from './url-policy.js';
+
+export { RedirectHopSchema, type RedirectHop } from './models-primitives.js';
 
 export const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -10,7 +22,14 @@ export const UuidSchema = z.string().regex(UUID_PATTERN, 'Must be a valid UUID')
 export const RunSourceTypeSchema = z.enum(['demo_fixture', 'custom_url']);
 export type RunSourceType = z.infer<typeof RunSourceTypeSchema>;
 
-export const ExecutionStatusSchema = z.enum(['queued', 'running', 'completed', 'engine_error']);
+export const ExecutionStatusSchema = z.enum([
+  'queued',
+  'running',
+  'completed',
+  'cancelled',
+  'interrupted',
+  'engine_error',
+]);
 export type ExecutionStatus = z.infer<typeof ExecutionStatusSchema>;
 
 export const SiteOutcomeSchema = z.enum(['passed', 'issues_found', 'inconclusive']);
@@ -49,6 +68,7 @@ export const FindingModuleSchema = z.enum([
   'network-failures',
   'screenshot',
   'policy-guard',
+  'crawler',
 ]);
 export type FindingModule = z.infer<typeof FindingModuleSchema>;
 
@@ -62,6 +82,7 @@ export const FindingCategorySchema = z.enum([
   'access_restricted',
   'rate_limited',
   'policy_blocked',
+  'broken_link',
 ]);
 export type FindingCategory = z.infer<typeof FindingCategorySchema>;
 
@@ -109,13 +130,6 @@ export const ArtifactMetadataSchema = z.object({
   url: z.string().min(1),
 });
 export type ArtifactMetadata = z.infer<typeof ArtifactMetadataSchema>;
-
-export const RedirectHopSchema = z.object({
-  fromUrl: z.string().min(1),
-  toUrl: z.string().min(1),
-  statusCode: z.number().int().min(300).max(399),
-});
-export type RedirectHop = z.infer<typeof RedirectHopSchema>;
 
 export const ScanLimitationSchema = z.object({
   code: z.string().min(1),
@@ -181,10 +195,64 @@ export const EngineErrorSchema = z.object({
 });
 export type EngineError = z.infer<typeof EngineErrorSchema>;
 
+export const CrawlPageSummarySchema = z.object({
+  pageId: UuidSchema,
+  requestedUrl: z.string().min(1),
+  finalUrl: z.string().nullable(),
+  depth: z.number().int().nonnegative(),
+  sourceUrls: z.array(z.string()).default([]),
+  pageTitle: z.string().nullable(),
+  httpStatus: z.number().int().min(100).max(599).nullable(),
+  executionStatus: ExecutionStatusSchema,
+  siteOutcome: SiteOutcomeSchema.nullable(),
+  inspectionCoverage: InspectionCoverageSchema.default('legacy_unknown'),
+  detectedIssues: z.number().int().nonnegative().default(0),
+  potentialIssues: z.number().int().nonnegative().default(0),
+  scanLimitations: z.number().int().nonnegative().default(0),
+  informational: z.number().int().nonnegative().default(0),
+  brokenLinksOnPage: z.number().int().nonnegative().default(0),
+  loadDurationMs: z.number().nonnegative().nullable(),
+  totalDurationMs: z.number().nonnegative().nullable(),
+  redirectCount: z.number().int().nonnegative().default(0),
+  hasScreenshot: z.boolean().default(false),
+  screenshotArtifactId: UuidSchema.nullable().default(null),
+  errorMessage: z.string().nullable().default(null),
+});
+export type CrawlPageSummary = z.infer<typeof CrawlPageSummarySchema>;
+
+export const CrawlPageRecordSchema = CrawlPageSummarySchema.extend({
+  runId: UuidSchema,
+  baseUri: z.string().nullable().default(null),
+  discoveredLinkCount: z.number().int().nonnegative().default(0),
+  coverageSummary: z.string().nullable().default(null),
+  renderSignals: RenderSignalsSchema.nullable().default(null),
+  redirectChain: z.array(RedirectHopSchema).default([]),
+  limitations: z.array(ScanLimitationSchema).default([]),
+  findings: z.array(FindingSchema).default([]),
+  classificationCounts: ClassificationCountsSchema.nullable().default(null),
+  severityCounts: SeverityCountsSchema,
+  artifacts: z.array(ArtifactMetadataSchema).default([]),
+  startedAt: z.string().datetime(),
+  completedAt: z.string().datetime(),
+  engineError: EngineErrorSchema.nullable().default(null),
+});
+export type CrawlPageRecord = z.infer<typeof CrawlPageRecordSchema>;
+
+export const CrawlLinksPayloadSchema = z.object({
+  runId: UuidSchema,
+  summary: LinkCheckSummarySchema,
+  groups: z.array(LinkCheckGroupSchema).default([]),
+  skippedLinks: z.array(LinkCheckGroupSchema).default([]),
+  outOfScopeLinks: z.array(LinkCheckGroupSchema).default([]),
+});
+export type CrawlLinksPayload = z.infer<typeof CrawlLinksPayloadSchema>;
+
 export const RunRecordSchema = z.object({
   id: UuidSchema,
+  scanKind: ScanKindSchema.default('single_page'),
   sourceType: RunSourceTypeSchema.default('demo_fixture'),
   targetId: DemoTargetIdSchema.nullable().default(null),
+  crawlFixtureId: MultiPageFixtureIdSchema.nullable().default(null),
   targetName: z.string().min(1),
   targetUrl: z.string().url(),
   isControlledFixture: z.boolean().default(true),
@@ -193,6 +261,7 @@ export const RunRecordSchema = z.object({
   siteOutcome: SiteOutcomeSchema.nullable(),
   inspectionCoverage: InspectionCoverageSchema.default('legacy_unknown'),
   coverageSummary: z.string().nullable().default(null),
+  terminationReason: TerminationReasonSchema.nullable().default(null),
   renderSignals: RenderSignalsSchema.nullable().default(null),
   currentStep: z.string().min(1),
   createdAt: z.string().datetime(),
@@ -202,6 +271,11 @@ export const RunRecordSchema = z.object({
   page: PageLoadSummarySchema,
   redirectChain: z.array(RedirectHopSchema).default([]),
   scanLimits: ScanLimitsSnapshotSchema.nullable().default(null),
+  crawlConfig: CrawlConfigSchema.nullable().default(null),
+  crawlLimits: CrawlLimitsSnapshotSchema.nullable().default(null),
+  crawlProgress: CrawlProgressSchema.nullable().default(null),
+  crawlPages: z.array(CrawlPageSummarySchema).default([]),
+  linkSummary: LinkCheckSummarySchema.nullable().default(null),
   limitations: z.array(ScanLimitationSchema).default([]),
   findings: z.array(FindingSchema),
   findingCount: z.number().int().nonnegative(),
@@ -214,14 +288,17 @@ export type RunRecord = z.infer<typeof RunRecordSchema>;
 
 export const RunSummarySchema = z.object({
   id: UuidSchema,
+  scanKind: ScanKindSchema.default('single_page'),
   sourceType: RunSourceTypeSchema.default('demo_fixture'),
   targetId: DemoTargetIdSchema.nullable().default(null),
+  crawlFixtureId: MultiPageFixtureIdSchema.nullable().default(null),
   targetName: z.string().min(1),
   targetUrl: z.string().url(),
   isControlledFixture: z.boolean().default(true),
   executionStatus: ExecutionStatusSchema,
   siteOutcome: SiteOutcomeSchema.nullable(),
   inspectionCoverage: InspectionCoverageSchema.default('legacy_unknown'),
+  terminationReason: TerminationReasonSchema.nullable().default(null),
   createdAt: z.string().datetime(),
   completedAt: z.string().datetime().nullable(),
   totalDurationMs: z.number().nonnegative().nullable(),
@@ -231,6 +308,9 @@ export const RunSummarySchema = z.object({
   classificationCounts: ClassificationCountsSchema.nullable().default(null),
   severityCounts: SeverityCountsSchema,
   limitationCount: z.number().int().nonnegative().default(0),
+  pagesInspected: z.number().int().nonnegative().default(0),
+  uniqueBrokenLinks: z.number().int().nonnegative().default(0),
+  brokenLinkOccurrences: z.number().int().nonnegative().default(0),
   hasScreenshot: z.boolean(),
 });
 export type RunSummary = z.infer<typeof RunSummarySchema>;
@@ -250,6 +330,35 @@ export const ExternalUrlRunRequestSchema = z
   })
   .strict();
 
+export const CrawlExternalRunRequestSchema = z
+  .object({
+    mode: z.literal('crawl'),
+    url: z.string().min(1).max(MAX_EXTERNAL_URL_LENGTH),
+    authorized: z.literal(true),
+    config: CrawlConfigSchema.default({
+      preset: 'quick',
+      maxPages: 10,
+      maxDepth: 2,
+      checkBrokenLinks: true,
+      captureScreenshots: true,
+    }),
+  })
+  .strict();
+
+export const CrawlFixtureRunRequestSchema = z
+  .object({
+    mode: z.literal('crawl'),
+    fixtureId: MultiPageFixtureIdSchema,
+    config: CrawlConfigSchema.default({
+      preset: 'quick',
+      maxPages: 10,
+      maxDepth: 2,
+      checkBrokenLinks: true,
+      captureScreenshots: true,
+    }),
+  })
+  .strict();
+
 export const LegacyDemoRunRequestSchema = z
   .object({
     targetId: DemoTargetIdSchema,
@@ -259,6 +368,8 @@ export const LegacyDemoRunRequestSchema = z
 export const CreateRunRequestSchema = z.union([
   DemoRunRequestSchema,
   ExternalUrlRunRequestSchema,
+  CrawlExternalRunRequestSchema,
+  CrawlFixtureRunRequestSchema,
   LegacyDemoRunRequestSchema,
 ]);
 export type CreateRunRequest = z.infer<typeof CreateRunRequestSchema>;
@@ -280,6 +391,7 @@ export const HealthResponseSchema = z.object({
   demoSiteOrigin: z.string().url(),
   demoSiteAvailable: z.boolean(),
   externalScanEnabled: z.boolean().default(true),
+  siteCrawlEnabled: z.boolean().default(true),
   externalScanLimits: ScanLimitsSnapshotSchema.optional(),
   activeRunId: UuidSchema.nullable(),
 });
@@ -338,14 +450,17 @@ export function countClassifications(
 export function toRunSummary(run: RunRecord): RunSummary {
   return {
     id: run.id,
+    scanKind: run.scanKind,
     sourceType: run.sourceType,
     targetId: run.targetId,
+    crawlFixtureId: run.crawlFixtureId,
     targetName: run.targetName,
     targetUrl: run.targetUrl,
     isControlledFixture: run.isControlledFixture,
     executionStatus: run.executionStatus,
     siteOutcome: run.siteOutcome,
     inspectionCoverage: run.inspectionCoverage,
+    terminationReason: run.terminationReason,
     createdAt: run.createdAt,
     completedAt: run.completedAt,
     totalDurationMs: run.totalDurationMs,
@@ -355,6 +470,14 @@ export function toRunSummary(run: RunRecord): RunSummary {
     classificationCounts: run.classificationCounts,
     severityCounts: run.severityCounts,
     limitationCount: run.limitations.length,
-    hasScreenshot: run.artifacts.some((artifact) => artifact.kind === 'screenshot'),
+    pagesInspected:
+      run.scanKind === 'site_crawl'
+        ? (run.crawlProgress?.pagesInspected ?? run.crawlPages.length)
+        : 1,
+    uniqueBrokenLinks: run.linkSummary?.uniqueBrokenDestinations ?? 0,
+    brokenLinkOccurrences: run.linkSummary?.brokenLinkOccurrences ?? 0,
+    hasScreenshot:
+      run.artifacts.some((artifact) => artifact.kind === 'screenshot') ||
+      run.crawlPages.some((p) => p.hasScreenshot),
   };
 }

@@ -1,4 +1,10 @@
-import type { ArtifactMetadata, RunRecord, RunSummary } from '@sitelens/shared';
+import type {
+  ArtifactMetadata,
+  CrawlLinksPayload,
+  CrawlPageRecord,
+  RunRecord,
+  RunSummary,
+} from '@sitelens/shared';
 
 export interface SaveScreenshotInput {
   runId: string;
@@ -14,6 +20,11 @@ export interface RunRepository {
   updateRun(run: RunRecord): Promise<void>;
   getRun(runId: string): Promise<RunRecord | null>;
   listRuns(): Promise<RunSummary[]>;
+  listRawRuns?(): Promise<RunRecord[]>;
+  saveCrawlPage(page: CrawlPageRecord): Promise<void>;
+  getCrawlPage(runId: string, pageId: string): Promise<CrawlPageRecord | null>;
+  saveCrawlLinks(payload: CrawlLinksPayload): Promise<void>;
+  getCrawlLinks(runId: string): Promise<CrawlLinksPayload | null>;
   saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata>;
   resolveArtifactFilePath(runId: string, artifactId: string): Promise<string | null>;
 }

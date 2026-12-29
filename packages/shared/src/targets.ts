@@ -41,6 +41,31 @@ export const DEMO_TARGETS: readonly DemoTarget[] = [
   },
 ] as const;
 
+export const MultiPageFixtureIdSchema = z.enum(['multipage-demo']);
+export type MultiPageFixtureId = z.infer<typeof MultiPageFixtureIdSchema>;
+
+export interface MultiPageFixtureTarget {
+  id: MultiPageFixtureId;
+  name: string;
+  description: string;
+  path: string;
+  isControlledFixture: true;
+}
+
+export const MULTI_PAGE_DEMO_TARGET: MultiPageFixtureTarget = {
+  id: 'multipage-demo',
+  name: 'Multi-Page Diagnostics Site (Controlled Fixture)',
+  description:
+    'Isolated local multi-page fixture containing healthy pages, nested relative links, a depth-changing redirect, <base href>, broken 404/410 links, HEAD->GET fallbacks, restricted 403, redirect loop, JS/image faults, query links, external links, and excluded state-changing routes.',
+  path: '/multipage/',
+  isControlledFixture: true,
+};
+
+export function resolveMultiPageFixtureUrl(origin: string = DEFAULT_DEMO_SITE_ORIGIN): string {
+  const normalizedOrigin = origin.endsWith('/') ? origin.slice(0, -1) : origin;
+  return `${normalizedOrigin}${MULTI_PAGE_DEMO_TARGET.path}`;
+}
+
 export function getDemoTargetById(targetId: DemoTargetId): DemoTarget {
   const target = DEMO_TARGETS.find((item) => item.id === targetId);
   if (!target) {

@@ -5,9 +5,11 @@ export {
   DEFAULT_RUN_TIMEOUT_MS,
   DEFAULT_SCREENSHOT_TIMEOUT_MS,
   DEFAULT_VIEWPORT,
+  inspectPageInBrowser,
   runWebsiteScan,
   type EngineRunInput,
   type EngineRunResult,
+  type SharedBrowserInspectionInput,
   type UrlPolicyMode,
 } from './runner.js';
 export { createRunContext, type PendingFindingInput, type RunContext } from './context.js';
@@ -41,8 +43,33 @@ export {
   type PolicyBlockEvent,
 } from './security/guard-proxy.js';
 export {
+  CrawlBudget,
+  type CrawlBudgetOptions,
+  type CrawlBudgetStats,
+} from './security/crawl-budget.js';
+export {
+  guardedFetch,
+  type GuardedFetchFailure,
+  type GuardedFetchFailureCode,
+  type GuardedFetchOptions,
+  type GuardedFetchResult,
+  type GuardedFetchSuccess,
+  type GuardedMethod,
+} from './security/guarded-fetch.js';
+export {
   attachBrowserSecurityGuards,
   buildHardenedChromiumArgs,
   type BrowserGuardOptions,
   type BrowserGuardState,
 } from './security/browser-guard.js';
+export { crawlWebsite, type CrawlWebsiteInput, type CrawlWebsiteResult } from './crawl/crawler.js';
+export {
+  deriveCrawlScope,
+  isWithinCrawlScope,
+  normalizeDiscoveredUrl,
+  type CrawlScope,
+  type NormalizedLinkResult,
+} from './crawl/url-normalizer.js';
+export { evaluateLinkEligibility, safeLinkLabel } from './crawl/exclusions.js';
+export { parseRobotsTxt, type ParsedRobotsPolicy } from './crawl/robots.js';
+export { runBrokenLinkChecks } from './crawl/link-checker.js';

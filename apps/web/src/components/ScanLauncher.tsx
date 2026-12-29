@@ -4,17 +4,24 @@ import {
   FlaskConical,
   Globe,
   Loader2,
+  Network,
   Play,
   ShieldCheck,
+  Square,
 } from 'lucide-react';
 import {
+  CRAWL_PRESET_LIMITS,
+  MULTI_PAGE_DEMO_TARGET,
   validateExternalUrlSyntax,
+  type CrawlConfig,
+  type CrawlPreset,
   type DemoTarget,
   type DemoTargetId,
   type ScanLimitsSnapshot,
 } from '@sitelens/shared';
 
-export type ScanMode = 'demo' | 'url';
+export type ScanMode = 'demo' | 'url' | 'crawl';
+export type CrawlSourceMode = 'url' | 'fixture';
 
 interface ScanLauncherProps {
   mode: ScanMode;
@@ -26,14 +33,23 @@ interface ScanLauncherProps {
   onExternalUrlChange: (url: string) => void;
   authorizationChecked: boolean;
   onAuthorizationCheckedChange: (checked: boolean) => void;
+  crawlSourceMode: CrawlSourceMode;
+  onCrawlSourceModeChange: (source: CrawlSourceMode) => void;
+  crawlConfig: CrawlConfig;
+  onCrawlConfigChange: (config: CrawlConfig) => void;
   externalScanEnabled: boolean;
+  siteCrawlEnabled: boolean;
   externalScanLimits: ScanLimitsSnapshot | null;
   onRunScan: () => void;
+  onCancelScan?: () => void;
+  canCancel?: boolean;
+  isCancelling?: boolean;
   isScanning: boolean;
   isSubmitting: boolean;
   canRunDemo: boolean;
   apiOnline: boolean;
   demoSiteOrigin: string | null;
+  demoSiteAvailable: boolean;
 }
 
 export function ScanLauncher({
@@ -46,49 +62,87 @@ export function ScanLauncher({
   onExternalUrlChange,
   authorizationChecked,
   onAuthorizationCheckedChange,
+  crawlSourceMode,
+  onCrawlSourceModeChange,
+  crawlConfig,
+  onCrawlConfigChange,
   externalScanEnabled,
+  siteCrawlEnabled,
   externalScanLimits,
   onRunScan,
+  onCancelScan,
+  canCancel = false,
+  isCancelling = false,
   isScanning,
   isSubmitting,
   canRunDemo,
   apiOnline,
   demoSiteOrigin,
+  demoSiteAvailable,
 }: ScanLauncherProps) {
   const busy = isScanning || isSubmitting;
   const urlValidation = externalUrl.trim() ? validateExternalUrlSyntax(externalUrl) : null;
-  const canRunExternal =
+  const canRunExternalUrl =
     apiOnline &&
     externalScanEnabled &&
     authorizationChecked &&
     urlValidation !== null &&
     urlValidation.ok;
-  const canRun = mode === 'demo' ? canRunDemo : canRunExternal;
+  const canRunCrawl =
+    crawlSourceMode === 'fixture'
+      ? apiOnline && demoSiteAvailable
+      : apiOnline &&
+        externalScanEnabled &&
+        siteCrawlEnabled &&
+        authorizationChecked &&
+        urlValidation !== null &&
+        urlValidation.ok;
+
+  const canRun = mode === 'demo' ? canRunDemo : mode === 'url' ? canRunExternalUrl : canRunCrawl;
+  const presetInfo = CRAWL_PRESET_LIMITS[crawlConfig.preset];
+
+  const handlePresetChange = (preset: CrawlPreset) => {
+    onCrawlConfigChange({
+      ...crawlConfig,
+      preset,
+      maxPages: CRAWL_PRESET_LIMITS[preset].maxPages,
+    });
+  };
 
   return (
     <section
       aria-labelledby="scan-config-heading"
       className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
     >
-      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+      <div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 id="scan-config-heading" className="text-base font-semibold text-slate-900">
-              {mode === 'demo' ? 'Demonstration Mode' : 'Website Scan Mode'}
+              {mode === 'demo'
+                ? 'Demonstration Scan'
+                : mode === 'url'
+                  ? 'Single-Page Website Scan'
+                  : 'Website-Wide Scan'}
             </h2>
             <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200">
               <ShieldCheck className="h-3 w-3 text-teal-700" />
-              {mode === 'demo' ? 'Local Fixtures Only' : 'Guard Proxy Enforced'}
+              {mode === 'demo'
+                ? 'Local Fixtures Only'
+                : mode === 'crawl' && crawlSourceMode === 'fixture'
+                  ? 'Controlled Multi-Page Fixture'
+                  : 'Guard Proxy Enforced'}
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-600">
             {mode === 'demo'
-              ? 'Select a controlled demonstration fixture to verify deterministic Playwright detection.'
-              : 'Inspect a single authorized public http(s) webpage using an isolated browser and outbound network guard.'}
+              ? 'Select a controlled single-page fixture to verify deterministic Playwright detection.'
+              : mode === 'url'
+                ? 'Inspect a single authorized public http(s) webpage using an isolated browser and outbound network guard.'
+                : 'Bounded breadth-first multi-page inspection with broken-link detection (HEAD → GET) inside one authorized origin and path scope.'}
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <div
             role="tablist"
             aria-label="Scan mode"
@@ -100,7 +154,7 @@ export function ScanLauncher({
               aria-selected={mode === 'demo'}
               disabled={busy}
               onClick={() => onModeChange('demo')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
                 mode === 'demo'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -115,7 +169,7 @@ export function ScanLauncher({
               aria-selected={mode === 'url'}
               disabled={busy}
               onClick={() => onModeChange('url')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
                 mode === 'url'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -124,21 +178,52 @@ export function ScanLauncher({
               <Globe className="h-3.5 w-3.5" />
               Website URL
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'crawl'}
+              disabled={busy}
+              onClick={() => onModeChange('crawl')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                mode === 'crawl'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              } disabled:cursor-not-allowed`}
+            >
+              <Network className="h-3.5 w-3.5" />
+              Site Crawl
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onRunScan}
-            disabled={!canRun || busy}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
-          >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-            <span>{busy ? 'Scan Running...' : 'Run Scan'}</span>
-          </button>
+          {canCancel && onCancelScan ? (
+            <button
+              type="button"
+              onClick={onCancelScan}
+              disabled={isCancelling}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-rose-700 px-3.5 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-rose-800 disabled:opacity-60"
+            >
+              {isCancelling ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Square className="h-3.5 w-3.5 fill-current" />
+              )}
+              <span>{isCancelling ? 'Cancelling...' : 'Cancel Scan'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onRunScan}
+              disabled={!canRun || busy}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              <span>{busy ? 'Scan Running...' : 'Run Scan'}</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {mode === 'demo' ? (
+      {mode === 'demo' && (
         <div
           className="grid gap-3 md:grid-cols-2"
           role="radiogroup"
@@ -193,7 +278,9 @@ export function ScanLauncher({
             );
           })}
         </div>
-      ) : (
+      )}
+
+      {mode === 'url' && (
         <div className="space-y-4">
           {!externalScanEnabled && (
             <div
@@ -286,7 +373,7 @@ export function ScanLauncher({
               </div>
               <ul className="list-disc space-y-0.5 pl-4 text-slate-600">
                 <li>Observational only: no logins, forms, or clicks</li>
-                <li>No crawling or broken-link traversal (Phase 2B)</li>
+                <li>Single page only (switch to Site Crawl for multi-page checks)</li>
                 <li>
                   Methods: {externalScanLimits?.allowedMethods.join(', ') ?? 'GET, HEAD, OPTIONS'} ·
                   Ports: {externalScanLimits?.allowedPorts.join(', ') ?? '80, 443'}
@@ -298,6 +385,222 @@ export function ScanLauncher({
                     ? `${Math.round(externalScanLimits.maxTransferBytes / (1024 * 1024))} MB`
                     : '25 MB'}
                 </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mode === 'crawl' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Crawl target source">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={crawlSourceMode === 'fixture'}
+              disabled={busy}
+              onClick={() => onCrawlSourceModeChange('fixture')}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                crawlSourceMode === 'fixture'
+                  ? 'border-teal-600 bg-teal-50 text-teal-900'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              Controlled Multi-Page Fixture (Local)
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={crawlSourceMode === 'url'}
+              disabled={busy}
+              onClick={() => onCrawlSourceModeChange('url')}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                crawlSourceMode === 'url'
+                  ? 'border-teal-600 bg-teal-50 text-teal-900'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              Authorized Website URL
+            </button>
+          </div>
+
+          {crawlSourceMode === 'fixture' ? (
+            <div className="rounded-lg border border-teal-200 bg-teal-50/50 p-3.5 text-xs text-slate-700">
+              <div className="font-semibold text-slate-900">{MULTI_PAGE_DEMO_TARGET.name}</div>
+              <p className="mt-0.5 text-slate-600">{MULTI_PAGE_DEMO_TARGET.description}</p>
+              <div className="mt-1.5 font-mono text-[11px] text-teal-800">
+                {(demoSiteOrigin ?? 'http://127.0.0.1:4174') + MULTI_PAGE_DEMO_TARGET.path}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div>
+                <label
+                  htmlFor="crawl-url-input"
+                  className="mb-1.5 block text-xs font-semibold text-slate-800"
+                >
+                  Starting URL (Exact origin + directory path scope)
+                </label>
+                <input
+                  id="crawl-url-input"
+                  type="url"
+                  value={externalUrl}
+                  onChange={(event) => onExternalUrlChange(event.target.value)}
+                  disabled={busy || !externalScanEnabled || !siteCrawlEnabled}
+                  placeholder="https://your-authorized-site.com/"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={urlValidation !== null && !urlValidation.ok}
+                  className={`w-full rounded-lg border bg-white px-3.5 py-2.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none ${
+                    urlValidation && !urlValidation.ok
+                      ? 'border-rose-400 focus:border-rose-500 focus:ring-1 focus:ring-rose-500'
+                      : 'border-slate-300 focus:border-teal-600 focus:ring-1 focus:ring-teal-600'
+                  } disabled:bg-slate-100 disabled:text-slate-500`}
+                />
+                <div className="mt-1 text-xs">
+                  {urlValidation && !urlValidation.ok ? (
+                    <span className="font-medium text-rose-700">{urlValidation.reason}</span>
+                  ) : (
+                    <span className="text-slate-500">
+                      Does not expand to subdomains, apex/www variants, or parent directories.
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={authorizationChecked}
+                  onChange={(event) => onAuthorizationCheckedChange(event.target.checked)}
+                  disabled={busy || !externalScanEnabled || !siteCrawlEnabled}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                />
+                <span>
+                  I confirm that{' '}
+                  <strong>I own or have explicit authorization for the full crawl scope</strong>{' '}
+                  (origin and starting path prefix) and understand sequential requests will be sent
+                  to discovered internal links.
+                </span>
+              </label>
+            </>
+          )}
+
+          {/* Crawl Configuration */}
+          <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="block text-xs">
+              <span className="mb-1 block font-semibold text-slate-800">Scan Preset</span>
+              <select
+                value={crawlConfig.preset}
+                disabled={busy}
+                onChange={(e) => handlePresetChange(e.target.value as CrawlPreset)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+              >
+                <option value="quick">Quick (10 pages max)</option>
+                <option value="standard">Standard (25 pages max)</option>
+                <option value="extended">Extended (50 pages max)</option>
+              </select>
+            </label>
+
+            <label className="block text-xs">
+              <span className="mb-1 block font-semibold text-slate-800">
+                Max Pages (1–{presetInfo.maxPages})
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={presetInfo.maxPages}
+                value={crawlConfig.maxPages}
+                disabled={busy}
+                onChange={(e) => {
+                  const val = Math.max(
+                    1,
+                    Math.min(presetInfo.maxPages, Number(e.target.value) || 1),
+                  );
+                  onCrawlConfigChange({ ...crawlConfig, maxPages: val });
+                }}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-800"
+              />
+            </label>
+
+            <label className="block text-xs">
+              <span className="mb-1 block font-semibold text-slate-800">Max Depth (start = 0)</span>
+              <select
+                value={crawlConfig.maxDepth}
+                disabled={busy}
+                onChange={(e) =>
+                  onCrawlConfigChange({
+                    ...crawlConfig,
+                    maxDepth: Number(e.target.value),
+                  })
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+              >
+                <option value={1}>Depth 1 (start + direct links)</option>
+                <option value={2}>Depth 2 (recommended)</option>
+                <option value={3}>Depth 3 (deeper crawl)</option>
+              </select>
+            </label>
+
+            <div className="flex flex-col justify-center gap-1.5 text-xs">
+              <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={crawlConfig.checkBrokenLinks}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onCrawlConfigChange({ ...crawlConfig, checkBrokenLinks: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+                />
+                <span>Check broken links (HEAD → GET)</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={crawlConfig.captureScreenshots}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onCrawlConfigChange({ ...crawlConfig, captureScreenshots: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+                />
+                <span>Capture screenshots (25 MB cap)</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="grid gap-3 rounded-lg border border-slate-200 bg-white p-3.5 text-xs md:grid-cols-2">
+            <div>
+              <div className="mb-1 font-semibold text-slate-800">Enforced Crawl Hard Limits</div>
+              <ul className="list-disc space-y-0.5 pl-4 text-slate-600">
+                <li>
+                  Max attempted pages: <strong>{crawlConfig.maxPages}</strong> · Max requests:{' '}
+                  <strong>{presetInfo.maxRequests}</strong>
+                </li>
+                <li>
+                  Transfer cap:{' '}
+                  <strong>{Math.round(presetInfo.maxTransferBytes / (1024 * 1024))} MB</strong> ·
+                  Max duration: <strong>{Math.round(presetInfo.maxCrawlDurationMs / 1000)}s</strong>
+                </li>
+                <li>
+                  Sequential inspection with 300ms pacing (external) &amp; 500 URL inventory cap
+                </li>
+                <li>Max 150 unique uncrawled link checks; crawled pages reused automatically</li>
+              </ul>
+            </div>
+            <div>
+              <div className="mb-1 font-semibold text-slate-800">Exclusions &amp; Scope Notes</div>
+              <ul className="list-disc space-y-0.5 pl-4 text-slate-600">
+                <li>
+                  Does not submit forms, click buttons, log in, or run accessibility/perf audits
+                </li>
+                <li>
+                  Skips query-string links, downloads, auth/logout/delete paths, &amp; sensitive
+                  URLs
+                </li>
+                <li>External links inventoried as out-of-scope without making requests</li>
+                <li>Stops automatically on HTTP 429 rate limiting or Cancel Scan</li>
               </ul>
             </div>
           </div>

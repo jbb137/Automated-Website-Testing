@@ -101,6 +101,12 @@ export function createNetworkFailuresModule(): CheckModule {
         const errorText = request.failure()?.errorText ?? 'Unknown transport failure';
         const errorKind = classifyTransportFailureKind(errorText);
 
+        // Suppress only the intentional abort issued when browser-guard hands off a validated 3xx redirect
+        // to a fresh page.goto() so window.location and relative URLs resolve at the true destination.
+        if (errorKind === 'aborted' && context.consumeRedirectHandoffUrl(request.url())) {
+          return;
+        }
+
         context.markNetworkErrorUrl(url);
 
         // Pass policy_blocked and aborted events into context so correlation.ts can group them

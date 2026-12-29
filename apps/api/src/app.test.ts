@@ -17,7 +17,12 @@ async function pollUntilTerminal(app: ReturnType<typeof createApiApp>['app'], ru
   while (Date.now() < deadline) {
     const res = await request(app).get(`/api/runs/${runId}`).expect(200);
     const parsed = RunRecordSchema.parse(res.body);
-    if (parsed.executionStatus === 'completed' || parsed.executionStatus === 'engine_error') {
+    if (
+      parsed.executionStatus === 'completed' ||
+      parsed.executionStatus === 'cancelled' ||
+      parsed.executionStatus === 'interrupted' ||
+      parsed.executionStatus === 'engine_error'
+    ) {
       return parsed;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -365,5 +370,138 @@ describe('@sitelens/api integration', () => {
 
     const history = await request(app).get('/api/runs').expect(200);
     expect(history.body.runs.map((r: { id: string }) => r.id)).toContain(legacyId);
+  });
+
+  it('runs a multi-page fixture crawl, serves child page/link APIs, rejects unsafe crawl URLs, cancels cleanly, and recovers interrupted runs', async () => {
+    const crawlDir = join(tempDataDir, 'crawl-api-flow');
+    const config = loadApiConfig({
+      demoSiteOrigin: demoSite.origin,
+      dataDir: crawlDir,
+    });
+    const { app, repository, runService } = createApiApp(config);
+
+    // 1. Unsafe external crawl targets & missing authorization rejected synchronously.
+    await request(app)
+      .post('/api/runs')
+      .send({ mode: 'crawl', url: 'https://safe.example.com/', authorized: false })
+      .expect(400);
+    const badCrawl = await request(app)
+      .post('/api/runs')
+      .send({ mode: 'crawl', url: 'http://127.0.0.1:4174/multipage/', authorized: true })
+      .expect(400);
+    expect(badCrawl.body.error.code).toBe('URL_POLICY_REJECTED');
+
+    // 2. Startup recovery marks stale `running` records as `interrupted`.
+    const staleId = '550e8400-e29b-41d4-a716-446655440077';
+    await mkdir(join(crawlDir, 'runs'), { recursive: true });
+    await writeFile(
+      join(crawlDir, 'runs', `${staleId}.json`),
+      JSON.stringify({
+        id: staleId,
+        scanKind: 'site_crawl',
+        sourceType: 'demo_fixture',
+        targetName: 'Crashed Crawl',
+        targetUrl: 'http://127.0.0.1:4174/multipage/',
+        isControlledFixture: true,
+        executionStatus: 'running',
+        siteOutcome: null,
+        currentStep: 'Inspecting page 2/10',
+        createdAt: '2026-12-29T10:00:00.000Z',
+        startedAt: '2026-12-29T10:00:01.000Z',
+        completedAt: null,
+        totalDurationMs: null,
+        page: {
+          requestedUrl: 'http://127.0.0.1:4174/multipage/',
+          finalUrl: null,
+          navigationSucceeded: false,
+          httpStatus: null,
+          pageTitle: null,
+          loadDurationMs: null,
+          observationDurationMs: 0,
+          redirectCount: 0,
+        },
+        findings: [],
+        findingCount: 0,
+        severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+        artifacts: [],
+        engineError: null,
+      }),
+      'utf8',
+    );
+    const recoveredCount = await runService.recoverInterruptedRuns();
+    expect(recoveredCount).toBe(1);
+    const recovered = await repository.getRun(staleId);
+    expect(recovered?.executionStatus).toBe('interrupted');
+    expect(recovered?.terminationReason).toBe('interrupted');
+    expect(recovered?.siteOutcome).toBeNull();
+
+    // 3. Controlled multi-page fixture crawl end-to-end.
+    const started = await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'crawl',
+        fixtureId: 'multipage-demo',
+        config: {
+          preset: 'standard',
+          maxPages: 25,
+          maxDepth: 2,
+          checkBrokenLinks: true,
+          captureScreenshots: true,
+        },
+      })
+      .expect(202);
+    expect(started.body.scanKind).toBe('site_crawl');
+
+    const completed = await pollUntilTerminal(app, started.body.id);
+    expect(completed.executionStatus).toBe('completed');
+    expect(completed.siteOutcome).toBe('issues_found');
+    expect(completed.terminationReason).toBe('depth_limit_reached');
+    expect(completed.linkSummary?.uniqueBrokenDestinations).toBe(3);
+    expect(completed.linkSummary?.brokenLinkOccurrences).toBe(4);
+    expect(completed.crawlPages.length).toBeGreaterThanOrEqual(5);
+
+    // Fetch child page record + screenshot artifact + filtered broken links.
+    const firstPage = completed.crawlPages[0]!;
+    const pageDetail = await request(app)
+      .get(`/api/runs/${completed.id}/pages/${firstPage.pageId}`)
+      .expect(200);
+    expect(pageDetail.body.requestedUrl).toContain('/multipage/');
+    if (firstPage.screenshotArtifactId) {
+      await request(app)
+        .get(`/api/runs/${completed.id}/artifacts/${firstPage.screenshotArtifactId}`)
+        .expect(200);
+    }
+
+    const brokenLinks = await request(app)
+      .get(`/api/runs/${completed.id}/links?status=broken`)
+      .expect(200);
+    expect(brokenLinks.body.groups).toHaveLength(3);
+
+    // Path traversal guard on child page endpoint.
+    await request(app).get(`/api/runs/${completed.id}/pages/..%2Fsecret`).expect(400);
+
+    // Cancel non-active run returns 409.
+    await request(app).post(`/api/runs/${completed.id}/cancel`).expect(409);
+
+    // 4. Cancel an active crawl mid-flight.
+    const activeCrawl = await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'crawl',
+        fixtureId: 'multipage-demo',
+        config: {
+          preset: 'standard',
+          maxPages: 25,
+          maxDepth: 2,
+          checkBrokenLinks: true,
+          captureScreenshots: false,
+        },
+      })
+      .expect(202);
+    await request(app).post(`/api/runs/${activeCrawl.body.id}/cancel`).expect(202);
+    const cancelledDone = await pollUntilTerminal(app, activeCrawl.body.id);
+    expect(cancelledDone.executionStatus).toBe('cancelled');
+    expect(cancelledDone.terminationReason).toBe('cancelled');
+    await runService.waitForIdle();
   });
 });

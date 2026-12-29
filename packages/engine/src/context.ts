@@ -43,6 +43,8 @@ export interface RunContext {
   markNetworkErrorUrl(url: string): void;
   hasNetworkErrorForUrl(url: string): boolean;
   hasPolicyBlockForUrl(url: string): boolean;
+  markRedirectHandoffUrl(url: string): void;
+  consumeRedirectHandoffUrl(url: string): boolean;
   markRestrictedOrRateLimited(): void;
   hasRestrictedOrRateLimited(): boolean;
   attachScreenshotToFindings(artifactId: string): void;
@@ -54,6 +56,7 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
   const policyEvents: PolicyBlockRecord[] = [];
   const networkFailedUrls = new Set<string>();
   const policyBlockedUrls = new Set<string>();
+  const redirectHandoffCounts = new Map<string, number>();
   const policyBlockKeys = new Set<string>();
   const redirectChain: RedirectHop[] = [];
   const limitationsMap = new Map<string, ScanLimitation>();
@@ -176,6 +179,20 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
     },
     hasPolicyBlockForUrl(url: string): boolean {
       return policyBlockedUrls.has(redactSensitiveUrl(url));
+    },
+    markRedirectHandoffUrl(url: string): void {
+      const key = redactSensitiveUrl(url);
+      redirectHandoffCounts.set(key, (redirectHandoffCounts.get(key) ?? 0) + 1);
+    },
+    consumeRedirectHandoffUrl(url: string): boolean {
+      const key = redactSensitiveUrl(url);
+      const count = redirectHandoffCounts.get(key) ?? 0;
+      if (count <= 0) {
+        return false;
+      }
+      if (count === 1) redirectHandoffCounts.delete(key);
+      else redirectHandoffCounts.set(key, count - 1);
+      return true;
     },
     markRestrictedOrRateLimited(): void {
       restrictedOrRateLimited = true;

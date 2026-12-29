@@ -1,12 +1,18 @@
 import {
   ApiErrorResponseSchema,
+  CrawlLinksPayloadSchema,
+  CrawlPageRecordSchema,
   HealthResponseSchema,
   RunListResponseSchema,
   RunRecordSchema,
   TargetsResponseSchema,
+  type CrawlConfig,
+  type CrawlLinksPayload,
+  type CrawlPageRecord,
   type DemoTarget,
   type DemoTargetId,
   type HealthResponse,
+  type MultiPageFixtureId,
   type RunRecord,
   type RunSummary,
 } from '@sitelens/shared';
@@ -104,4 +110,52 @@ export async function createExternalUrlRun(url: string, authorized: true): Promi
     method: 'POST',
     body: JSON.stringify({ mode: 'url', url, authorized }),
   });
+}
+
+export async function createCrawlExternalRun(
+  url: string,
+  authorized: true,
+  config: CrawlConfig,
+): Promise<RunRecord> {
+  return requestJson('/api/runs', RunRecordSchema, {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'crawl', url, authorized, config }),
+  });
+}
+
+export async function createCrawlFixtureRun(
+  fixtureId: MultiPageFixtureId,
+  config: CrawlConfig,
+): Promise<RunRecord> {
+  return requestJson('/api/runs', RunRecordSchema, {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'crawl', fixtureId, config }),
+  });
+}
+
+export async function cancelRunRequest(runId: string): Promise<RunRecord> {
+  return requestJson(`/api/runs/${encodeURIComponent(runId)}/cancel`, RunRecordSchema, {
+    method: 'POST',
+  });
+}
+
+export async function fetchCrawlPage(runId: string, pageId: string): Promise<CrawlPageRecord> {
+  return requestJson(
+    `/api/runs/${encodeURIComponent(runId)}/pages/${encodeURIComponent(pageId)}`,
+    CrawlPageRecordSchema,
+  );
+}
+
+export async function fetchCrawlLinks(
+  runId: string,
+  filters: { status?: string; q?: string } = {},
+): Promise<CrawlLinksPayload> {
+  const params = new URLSearchParams();
+  if (filters.status && filters.status !== 'all') params.set('status', filters.status);
+  if (filters.q) params.set('q', filters.q);
+  const query = params.toString();
+  return requestJson(
+    `/api/runs/${encodeURIComponent(runId)}/links${query ? `?${query}` : ''}`,
+    CrawlLinksPayloadSchema,
+  );
 }

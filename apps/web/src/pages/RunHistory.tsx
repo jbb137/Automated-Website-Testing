@@ -68,12 +68,20 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                           <span className="font-semibold text-slate-900">{run.targetName}</span>
                           <span
                             className={`inline-flex whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ${
-                              run.isControlledFixture
-                                ? 'bg-slate-100 text-slate-600 ring-slate-200'
-                                : 'bg-sky-50 text-sky-800 ring-sky-200'
+                              run.scanKind === 'site_crawl'
+                                ? 'bg-teal-50 text-teal-800 ring-teal-200'
+                                : run.isControlledFixture
+                                  ? 'bg-slate-100 text-slate-600 ring-slate-200'
+                                  : 'bg-sky-50 text-sky-800 ring-sky-200'
                             }`}
                           >
-                            {run.isControlledFixture ? 'Demo' : 'External'}
+                            {run.scanKind === 'site_crawl'
+                              ? run.isControlledFixture
+                                ? 'Site Crawl · Demo'
+                                : 'Site Crawl'
+                              : run.isControlledFixture
+                                ? 'Demo'
+                                : 'Single-Page'}
                           </span>
                           {counts === null && (
                             <span className="inline-flex whitespace-nowrap rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-300">
@@ -81,9 +89,17 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                             </span>
                           )}
                         </div>
-                        <div className="max-w-[220px] truncate font-mono text-[11px] text-slate-500">
+                        <div className="max-w-[300px] truncate font-mono text-[11px] text-slate-500">
                           {run.targetUrl}
                         </div>
+                        {run.scanKind === 'site_crawl' && (
+                          <div className="text-[11px] text-slate-600">
+                            {run.pagesInspected} page{run.pagesInspected === 1 ? '' : 's'} inspected
+                            {' · '}
+                            {run.uniqueBrokenLinks} unique broken link
+                            {run.uniqueBrokenLinks === 1 ? '' : 's'}
+                          </div>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3">
                         <span

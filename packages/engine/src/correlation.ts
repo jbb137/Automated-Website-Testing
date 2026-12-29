@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   countClassifications,
+  isSameAuthorizedScope,
   redactSensitiveUrl,
   sanitizeEvidenceRecord,
   sanitizeEvidenceText,
@@ -38,6 +39,7 @@ export interface CorrelateRunInput {
   byteLimitReached: boolean;
   restrictedOrRateLimited: boolean;
   isStrictPublic: boolean;
+  initialUrl?: string;
 }
 
 export interface CorrelateRunOutput {
@@ -50,6 +52,20 @@ export interface CorrelateRunOutput {
 }
 
 const FETCH_FAILURE_PATTERN = /failed to fetch|networkerror|load failed|err_blocked_by_client/i;
+const STORAGE_PERMISSION_PATTERN =
+  /access to storage is not allowed|storage access.*denied|securityerror.*(?:localstorage|sessionstorage|cookie|indexeddb)|permissions? policy violation|blocked a frame with origin .* from accessing|failed to read the '(?:localstorage|sessionstorage|cookie)' property/i;
+const CHALLENGE_WIDGET_PATTERN = /recaptcha|hcaptcha|turnstile|challenge-platform|bot.?check/i;
+
+function isThirdPartyOrigin(candidateUrl: string, initialUrl: string | undefined): boolean {
+  if (!initialUrl) return false;
+  try {
+    const initial = new URL(initialUrl);
+    const candidate = new URL(candidateUrl);
+    return !isSameAuthorizedScope(initial.hostname, candidate.hostname);
+  } catch {
+    return false;
+  }
+}
 
 function isNonCriticalTelemetryUrl(rawUrl: string): boolean {
   const lower = rawUrl.toLowerCase();
@@ -301,7 +317,60 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
       }
     }
 
-    // 4. Genuine website defect (HTTP 404/5xx, unrelated JS exception, unrelated console error, DNS/TLS/timeout nav failure).
+    // 4. Third-party / browser-storage-permission / challenge-widget errors (evidence-based, never blind suppression).
+    if (
+      (finding.category === 'console_error' || finding.category === 'uncaught_exception') &&
+      (STORAGE_PERMISSION_PATTERN.test(`${finding.title} ${finding.description}`) ||
+        CHALLENGE_WIDGET_PATTERN.test(`${finding.title} ${finding.description}`))
+    ) {
+      const combinedText = `${finding.title} ${finding.description}`;
+      const isChallengeWidget = CHALLENGE_WIDGET_PATTERN.test(combinedText);
+      const isStorageError = STORAGE_PERMISSION_PATTERN.test(combinedText);
+      const priorBlock = hasBlockedFetchBefore(finding.timestamp);
+      const thirdParty = isThirdPartyOrigin(finding.affectedUrl, input.initialUrl);
+
+      if (priorBlock) {
+        finding.classification = isChallengeWidget ? 'scan_limitation' : 'potential_issue';
+        finding.severity = 'low';
+        finding.isConfirmedSiteDefect = false;
+        finding.evidence = {
+          ...finding.evidence,
+          thirdPartyOrigin: thirdParty,
+          isConfirmedSiteDefect: false,
+        };
+        finding.groupingReason = isChallengeWidget
+          ? 'Challenge-widget activity occurred after SiteLens QA blocked an outgoing request; headless observational scans do not submit or complete anti-bot widgets.'
+          : 'Browser storage/permission error occurred after a scanner policy block and may be environment-induced. Verify manually.';
+        finding.relatedEvents.push({
+          eventType: 'policy_blocked',
+          summary: `${priorBlock.reasonCode}: ${priorBlock.message}`,
+          affectedUrl: redactSensitiveUrl(priorBlock.affectedUrl),
+          timestamp: priorBlock.timestamp,
+          evidence: {
+            reasonCode: priorBlock.reasonCode,
+            layer: priorBlock.layer,
+          },
+        });
+        continue;
+      }
+
+      if (thirdParty || isStorageError) {
+        finding.classification = 'potential_issue';
+        finding.severity = thirdParty ? 'low' : 'medium';
+        finding.isConfirmedSiteDefect = false;
+        finding.evidence = {
+          ...finding.evidence,
+          thirdPartyOrigin: thirdParty,
+          isConfirmedSiteDefect: false,
+        };
+        finding.groupingReason = thirdParty
+          ? 'Originated from a third-party integration and matches browser storage/frame restriction or challenge-widget activity. Verify manually whether this affects real users.'
+          : 'Matches a browser storage or frame-permission restriction that can occur in isolated headless contexts. Verify manually.';
+        continue;
+      }
+    }
+
+    // 5. Genuine website defect (HTTP 404/5xx, unrelated JS exception, unrelated console error, DNS/TLS/timeout nav failure).
     finding.classification = 'detected_issue';
     finding.isConfirmedSiteDefect = true;
   }
@@ -412,10 +481,10 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
   } else {
     inspectionCoverage = 'full';
     coverageSummary = hasNonCriticalOnlyBlocks
-      ? 'Page rendered normally and all executed checks completed; non-critical outgoing requests were blocked by the observational policy.'
+      ? 'Configured checks completed with rendered content and screenshot evidence; non-critical outgoing requests were blocked by the observational policy. Does not guarantee comprehensive testing of all website functionality.'
       : input.isStrictPublic
-        ? 'Single-page observational inspection completed with rendered content and screenshot evidence.'
-        : 'All executed demonstration checks completed with rendered content and screenshot evidence.';
+        ? 'Configured single-page observational checks completed with rendered content and screenshot evidence. Does not guarantee comprehensive testing of all website functionality.'
+        : 'Configured demonstration checks completed with rendered content and screenshot evidence.';
   }
 
   let siteOutcome: SiteOutcome;

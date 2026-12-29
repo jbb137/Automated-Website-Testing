@@ -315,7 +315,7 @@ describe('@sitelens/engine Phase 2A reliability & policy enforcement', () => {
       urlPolicy: 'allow_demo_origin',
       abortSignal: controller.signal,
     });
-    expect(result.executionStatus).toBe('engine_error');
+    expect(result.executionStatus).toBe('cancelled');
     expect(result.siteOutcome).toBeNull();
     expect(result.engineError?.code).toBe('RUN_CANCELLED');
   });

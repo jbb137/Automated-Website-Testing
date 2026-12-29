@@ -29,10 +29,20 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 - Page inspection coverage model (`full`, `partial`, `blocked`, `unusable`, `legacy_unknown`), multi-signal suspected anti-bot challenge detection, and zero-dep PNG pixel uniformity checks.
 - Expanded privacy sanitization (OAuth fragments, token/email/ID path segments, free-text emails/JWTs/Bearer/cookies, ANSI stripping).
 
-## Phase 2B — Full-Site Crawling & Broken-Link Detection
+## Phase 2B — Full-Site Crawling & Broken-Link Detection _(Current)_
 
-- Same-origin bounded page crawling and broken-link traversal reusing Phase 2A's centralized network safety policy.
-- Per-link `HEAD` → `GET` probing with redirect validation and transparent skipped-link counts.
+- Pre-validated redirect handoff fixing `window.location`, `document.baseURI`, `<base href>`, and relative URLs without HTML mutation.
+- Unified `guard-proxy` + `guarded-fetch.ts` + shared `CrawlBudget` across Chromium, `robots.txt`, and `HEAD → GET` link checks.
+- Third-party storage-permission & challenge-widget console error classification (evidence-based, never blind domain suppression) and `"Configured Checks Completed"` coverage wording.
+- Bounded sequential BFS crawler (`maxPages` 10/25/50, `maxDepth` 1–3), exact origin+path scope, query-string & unsafe-action exclusions, redirect-alias deduplication, and `429` stop.
+- Broken-link checker (`HEAD → GET` confirmation including `404`/`410`, 10 link statuses, reused crawled page results, unique vs. occurrence grouping, source-page traceability).
+- Parent/child JSON persistence (`data/crawl-pages/<runId>/`), live progress, functional cancellation, startup crash recovery (`interrupted`), 3-mode dashboard UI, and `/multipage/*` controlled fixture.
+
+## Phase 2C — Deeper Diagnostics & Reporting Polish _(Next)_
+
+- Enhanced finding correlation & third-party integration diagnostics.
+- Optional opt-in sitemap/canonical discovery & configurable crawl exclusions.
+- CSV/JSON/HTML export of crawl summaries and broken-link inventories.
 
 ## Phase 3 — SQLite Persistence, Projects & Expanded Check Modules
 

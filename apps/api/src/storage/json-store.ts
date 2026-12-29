@@ -3,10 +3,14 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import {
+  CrawlLinksPayloadSchema,
+  CrawlPageRecordSchema,
   RunRecordSchema,
   UuidSchema,
   toRunSummary,
   type ArtifactMetadata,
+  type CrawlLinksPayload,
+  type CrawlPageRecord,
   type RunRecord,
   type RunSummary,
 } from '@sitelens/shared';
@@ -41,17 +45,20 @@ async function renameWithWindowsRetry(tempPath: string, targetPath: string): Pro
 export class JsonRunRepository implements RunRepository {
   private readonly runsDir: string;
   private readonly artifactsDir: string;
+  private readonly crawlPagesDir: string;
   private readonly writeQueues = new Map<string, Promise<void>>();
 
   constructor(dataDir: string) {
     const rootDir = resolve(dataDir);
     this.runsDir = join(rootDir, 'runs');
     this.artifactsDir = join(rootDir, 'artifacts');
+    this.crawlPagesDir = join(rootDir, 'crawl-pages');
   }
 
   private async ensureDirectories(): Promise<void> {
     await mkdir(this.runsDir, { recursive: true });
     await mkdir(this.artifactsDir, { recursive: true });
+    await mkdir(this.crawlPagesDir, { recursive: true });
   }
 
   private resolveSafeChild(baseDir: string, ...segments: string[]): string {
@@ -137,6 +144,76 @@ export class JsonRunRepository implements RunRepository {
 
     records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return records.map(toRunSummary);
+  }
+
+  async listRawRuns(): Promise<RunRecord[]> {
+    await this.ensureDirectories();
+    const entries = await readdir(this.runsDir);
+    const records: RunRecord[] = [];
+    for (const entry of entries) {
+      if (!entry.endsWith('.json')) continue;
+      const idCandidate = entry.slice(0, -'.json'.length);
+      if (!UuidSchema.safeParse(idCandidate).success) continue;
+      try {
+        const raw = await readFile(this.resolveSafeChild(this.runsDir, entry), 'utf8');
+        records.push(RunRecordSchema.parse(JSON.parse(raw)));
+      } catch {
+        // Ignore unreadable records during recovery scan.
+      }
+    }
+    return records;
+  }
+
+  async saveCrawlPage(page: CrawlPageRecord): Promise<void> {
+    assertSafeUuid(page.runId, 'runId');
+    assertSafeUuid(page.pageId, 'pageId');
+    const validated = CrawlPageRecordSchema.parse(page);
+    await this.enqueueWrite(`${validated.runId}:${validated.pageId}`, async () => {
+      await this.ensureDirectories();
+      const dir = this.resolveSafeChild(this.crawlPagesDir, validated.runId);
+      await mkdir(dir, { recursive: true });
+      const targetPath = this.resolveSafeChild(
+        this.crawlPagesDir,
+        validated.runId,
+        `${validated.pageId}.json`,
+      );
+      await this.writeJsonAtomic(targetPath, validated);
+    });
+  }
+
+  async getCrawlPage(runId: string, pageId: string): Promise<CrawlPageRecord | null> {
+    assertSafeUuid(runId, 'runId');
+    assertSafeUuid(pageId, 'pageId');
+    await this.ensureDirectories();
+    const targetPath = this.resolveSafeChild(this.crawlPagesDir, runId, `${pageId}.json`);
+    if (!existsSync(targetPath)) {
+      return null;
+    }
+    const raw = await readFile(targetPath, 'utf8');
+    return CrawlPageRecordSchema.parse(JSON.parse(raw));
+  }
+
+  async saveCrawlLinks(payload: CrawlLinksPayload): Promise<void> {
+    assertSafeUuid(payload.runId, 'runId');
+    const validated = CrawlLinksPayloadSchema.parse(payload);
+    await this.enqueueWrite(`${validated.runId}:links`, async () => {
+      await this.ensureDirectories();
+      const dir = this.resolveSafeChild(this.crawlPagesDir, validated.runId);
+      await mkdir(dir, { recursive: true });
+      const targetPath = this.resolveSafeChild(this.crawlPagesDir, validated.runId, 'links.json');
+      await this.writeJsonAtomic(targetPath, validated);
+    });
+  }
+
+  async getCrawlLinks(runId: string): Promise<CrawlLinksPayload | null> {
+    assertSafeUuid(runId, 'runId');
+    await this.ensureDirectories();
+    const targetPath = this.resolveSafeChild(this.crawlPagesDir, runId, 'links.json');
+    if (!existsSync(targetPath)) {
+      return null;
+    }
+    const raw = await readFile(targetPath, 'utf8');
+    return CrawlLinksPayloadSchema.parse(JSON.parse(raw));
   }
 
   async saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata> {

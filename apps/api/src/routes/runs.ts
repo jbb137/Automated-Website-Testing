@@ -29,8 +29,49 @@ export function createRunsRouter(runService: RunService): Router {
       res.status(202).json(run);
       return;
     }
+    if ('mode' in parsed && parsed.mode === 'crawl') {
+      if ('fixtureId' in parsed) {
+        const run = await runService.startCrawlFixtureRun(parsed.fixtureId, parsed.config);
+        res.status(202).json(run);
+        return;
+      }
+      const run = await runService.startExternalCrawlRun(
+        parsed.url,
+        parsed.authorized,
+        parsed.config,
+      );
+      res.status(202).json(run);
+      return;
+    }
     const run = await runService.startDemoRun(parsed.targetId);
     res.status(202).json(run);
+  });
+
+  router.post('/:runId/cancel', async (req, res) => {
+    const runId = parseUuidParam(req.params.runId, 'runId');
+    const updated = await runService.cancelRun(runId);
+    res.status(202).json(updated);
+  });
+
+  router.get('/:runId/pages/:pageId', async (req, res) => {
+    const runId = parseUuidParam(req.params.runId, 'runId');
+    const pageId = parseUuidParam(req.params.pageId, 'pageId');
+    const page = await runService.getCrawlPage(runId, pageId);
+    if (!page) {
+      throw new HttpError(404, 'PAGE_NOT_FOUND', `Page ${pageId} was not found for run ${runId}.`);
+    }
+    res.status(200).json(page);
+  });
+
+  router.get('/:runId/links', async (req, res) => {
+    const runId = parseUuidParam(req.params.runId, 'runId');
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const payload = await runService.getCrawlLinks(runId, { status, q });
+    if (!payload) {
+      throw new HttpError(404, 'LINKS_NOT_FOUND', `Link results were not found for run ${runId}.`);
+    }
+    res.status(200).json(payload);
   });
 
   router.get('/:runId', async (req, res) => {

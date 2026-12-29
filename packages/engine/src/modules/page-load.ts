@@ -1,6 +1,7 @@
 import type { Page, Response } from 'playwright';
 import { redactSensitiveUrl, type PageLoadSummary } from '@sitelens/shared';
 import type { RunContext } from '../context.js';
+import type { BrowserGuardState } from '../security/browser-guard.js';
 import { severityForMainDocumentStatus } from '../severity.js';
 
 export interface PageLoadOutcome {
@@ -22,16 +23,38 @@ export async function runPageLoadCheck(
   context: RunContext,
   targetUrl: string,
   timeoutMs: number,
+  guardState: BrowserGuardState | null = null,
 ): Promise<PageLoadOutcome> {
   const redactedTarget = redactSensitiveUrl(targetUrl);
   const startTime = Date.now();
+  const deadlineMs = startTime + timeoutMs;
+  let currentUrl = targetUrl;
   let mainResponse: Response | null;
 
+  guardState?.setNavigating(true);
   try {
-    mainResponse = await page.goto(targetUrl, {
-      waitUntil: 'load',
-      timeout: timeoutMs,
-    });
+    while (true) {
+      const remainingMs = Math.max(100, deadlineMs - Date.now());
+      try {
+        mainResponse = await page.goto(currentUrl, {
+          waitUntil: 'load',
+          timeout: remainingMs,
+        });
+        break;
+      } catch (error: unknown) {
+        const nextRedirect = guardState?.consumePendingRedirect() ?? null;
+        if (nextRedirect) {
+          if (Date.now() >= deadlineMs) {
+            throw new Error(`Browser navigation timed out after ${timeoutMs}ms during redirect.`, {
+              cause: error,
+            });
+          }
+          currentUrl = nextRedirect;
+          continue;
+        }
+        throw error;
+      }
+    }
   } catch (error: unknown) {
     const loadDurationMs = Date.now() - startTime;
     const message = error instanceof Error ? error.message : String(error);
@@ -86,12 +109,36 @@ export async function runPageLoadCheck(
         redirectCount: context.redirectChain.length,
       },
     };
+  } finally {
+    guardState?.setNavigating(false);
+  }
+
+  // Record redirect chain for unguarded demo fixture navigations (strict_public populates via browser-guard).
+  if (mainResponse && context.redirectChain.length === 0) {
+    const chain: Array<{ fromUrl: string; toUrl: string; statusCode: number }> = [];
+    let currentReq = mainResponse.request();
+    while (true) {
+      const prevReq = currentReq.redirectedFrom();
+      if (!prevReq) break;
+      const prevRes = await prevReq.response().catch(() => null);
+      const status = prevRes?.status() ?? 302;
+      if (status >= 300 && status <= 399) {
+        chain.unshift({
+          fromUrl: prevReq.url(),
+          toUrl: currentReq.url(),
+          statusCode: status,
+        });
+      }
+      currentReq = prevReq;
+    }
+    for (const hop of chain) {
+      context.addRedirectHop(hop);
+    }
   }
 
   const loadDurationMs = Date.now() - startTime;
   const httpStatus = mainResponse ? mainResponse.status() : null;
-  const lastRedirectHop = context.redirectChain[context.redirectChain.length - 1];
-  const finalUrl = lastRedirectHop ? lastRedirectHop.toUrl : redactSensitiveUrl(page.url());
+  const finalUrl = redactSensitiveUrl(page.url() || currentUrl);
   let pageTitle: string | null;
 
   try {

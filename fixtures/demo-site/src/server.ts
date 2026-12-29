@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createMultiPageFixtureHandler } from './multipage.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -72,7 +73,12 @@ function sendFile(res: ServerResponse, filePath: string): void {
   res.end(contents);
 }
 
-function handleRequest(publicDir: string, req: IncomingMessage, res: ServerResponse): void {
+function handleRequest(
+  publicDir: string,
+  multiPageHandler: ReturnType<typeof createMultiPageFixtureHandler>['handle'],
+  req: IncomingMessage,
+  res: ServerResponse,
+): void {
   const requestUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
   const pathname = requestUrl.pathname;
 
@@ -83,6 +89,10 @@ function handleRequest(publicDir: string, req: IncomingMessage, res: ServerRespo
       'application/json; charset=utf-8',
       JSON.stringify({ error: 'Method not allowed' }),
     );
+    return;
+  }
+
+  if (multiPageHandler(req, res, requestUrl)) {
     return;
   }
 
@@ -141,9 +151,10 @@ export async function startDemoSiteServer(
   const host = options.host ?? process.env.DEMO_SITE_HOST ?? '127.0.0.1';
   const requestedPort = options.port ?? Number(process.env.DEMO_SITE_PORT ?? '4174');
   const publicDir = resolvePublicDir();
+  const multiPageFixture = createMultiPageFixtureHandler();
 
   const server = createServer((req, res) => {
-    handleRequest(publicDir, req, res);
+    handleRequest(publicDir, multiPageFixture.handle, req, res);
   });
 
   await new Promise<void>((resolveListen, rejectListen) => {

@@ -1,23 +1,35 @@
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_EXTERNAL_SCAN_LIMITS,
+  MULTI_PAGE_DEMO_TARGET,
   countClassifications,
   countSeverities,
   emptyClassificationCounts,
+  emptyCrawlProgress,
+  emptyLinkCheckSummary,
   emptySeverityCounts,
   getDemoTargetById,
   redactSensitiveUrl,
+  resolveCrawlLimitsSnapshot,
   resolveDemoTargetUrl,
+  resolveMultiPageFixtureUrl,
   type ArtifactMetadata,
+  type CrawlConfig,
+  type CrawlLinksPayload,
+  type CrawlPageRecord,
   type DemoTargetId,
+  type MultiPageFixtureId,
   type RunRecord,
   type RunSummary,
   type ScanLimitsSnapshot,
 } from '@sitelens/shared';
 import {
   DEFAULT_DEMO_OBSERVATION_MS,
+  crawlWebsite,
   runWebsiteScan,
   validateExternalUrlWithDns,
+  type CrawlWebsiteInput,
+  type CrawlWebsiteResult,
   type DnsLookupFn,
   type EngineRunInput,
   type EngineRunResult,
@@ -27,6 +39,7 @@ import { HttpError } from '../middleware/error-handler.js';
 import type { RunRepository } from '../storage/repository.js';
 
 export type ScanExecutor = (input: EngineRunInput) => Promise<EngineRunResult>;
+export type CrawlExecutor = (input: CrawlWebsiteInput) => Promise<CrawlWebsiteResult>;
 
 export interface RunServiceOptions {
   repository: RunRepository;
@@ -35,9 +48,11 @@ export interface RunServiceOptions {
   screenshotTimeoutMs: number;
   runTimeoutMs: number;
   externalScanEnabled?: boolean;
+  siteCrawlEnabled?: boolean;
   externalScanLimits?: ScanLimitsSnapshot;
   lookupFn?: DnsLookupFn;
   scanExecutor?: ScanExecutor;
+  crawlExecutor?: CrawlExecutor;
 }
 
 export class RunService {
@@ -47,10 +62,13 @@ export class RunService {
   private readonly screenshotTimeoutMs: number;
   private readonly runTimeoutMs: number;
   private readonly externalScanEnabled: boolean;
+  private readonly siteCrawlEnabled: boolean;
   private readonly externalScanLimits: ScanLimitsSnapshot;
   private readonly lookupFn: DnsLookupFn | undefined;
   private readonly scanExecutor: ScanExecutor;
+  private readonly crawlExecutor: CrawlExecutor;
   private activeRunId: string | null = null;
+  private activeAbortController: AbortController | null = null;
   private activeRunPromise: Promise<void> | null = null;
 
   constructor(options: RunServiceOptions) {
@@ -60,6 +78,7 @@ export class RunService {
     this.screenshotTimeoutMs = options.screenshotTimeoutMs;
     this.runTimeoutMs = options.runTimeoutMs;
     this.externalScanEnabled = options.externalScanEnabled ?? true;
+    this.siteCrawlEnabled = options.siteCrawlEnabled ?? true;
     this.externalScanLimits = options.externalScanLimits ?? {
       navigationTimeoutMs: DEFAULT_EXTERNAL_SCAN_LIMITS.navigationTimeoutMs,
       observationWindowMs: DEFAULT_EXTERNAL_SCAN_LIMITS.observationWindowMs,
@@ -72,6 +91,61 @@ export class RunService {
     };
     this.lookupFn = options.lookupFn;
     this.scanExecutor = options.scanExecutor ?? runWebsiteScan;
+    this.crawlExecutor = options.crawlExecutor ?? crawlWebsite;
+  }
+
+  /**
+   * Marks any runs left in `queued` or `running` state after an unexpected server restart/crash
+   * as `interrupted` without auto-resuming them or reporting them as passed.
+   */
+  async recoverInterruptedRuns(): Promise<number> {
+    if (!this.repository.listRawRuns) {
+      return 0;
+    }
+    const rawRuns = await this.repository.listRawRuns();
+    let recovered = 0;
+    for (const run of rawRuns) {
+      if (run.executionStatus === 'queued' || run.executionStatus === 'running') {
+        const hasPartial = run.crawlPages.length > 0;
+        const now = new Date().toISOString();
+        const updated: RunRecord = {
+          ...run,
+          executionStatus: 'interrupted',
+          terminationReason: 'interrupted',
+          siteOutcome: hasPartial ? 'inconclusive' : null,
+          inspectionCoverage: hasPartial ? 'partial' : 'unusable',
+          coverageSummary:
+            'API server stopped or restarted before this scan finished. Available partial results were preserved (auto-resume disabled).',
+          currentStep: 'Interrupted by unexpected server restart',
+          completedAt: now,
+          totalDurationMs: run.startedAt ? Math.max(0, Date.now() - Date.parse(run.startedAt)) : 0,
+        };
+        await this.repository.updateRun(updated);
+        recovered += 1;
+      }
+    }
+    return recovered;
+  }
+
+  async cancelRun(runId: string): Promise<RunRecord> {
+    const existing = await this.repository.getRun(runId);
+    if (!existing) {
+      throw new HttpError(404, 'RUN_NOT_FOUND', `Run ${runId} was not found.`);
+    }
+    if (this.activeRunId !== runId || !this.activeAbortController) {
+      throw new HttpError(
+        409,
+        'RUN_NOT_ACTIVE',
+        'Only the currently active scan can be cancelled.',
+      );
+    }
+    this.activeAbortController.abort();
+    const updated: RunRecord = {
+      ...existing,
+      currentStep: 'Cancelling active scan and cleaning up browser resources...',
+    };
+    await this.repository.updateRun(updated).catch(() => undefined);
+    return updated;
   }
 
   getActiveRunId(): string | null {
@@ -111,8 +185,10 @@ export class RunService {
 
     const initialRun: RunRecord = {
       id: runId,
+      scanKind: 'single_page',
       sourceType: 'demo_fixture',
       targetId: target.id,
+      crawlFixtureId: null,
       targetName: target.name,
       targetUrl,
       isControlledFixture: true,
@@ -121,6 +197,7 @@ export class RunService {
       siteOutcome: null,
       inspectionCoverage: 'legacy_unknown',
       coverageSummary: null,
+      terminationReason: null,
       renderSignals: null,
       currentStep: 'Queued for browser execution',
       createdAt,
@@ -139,6 +216,11 @@ export class RunService {
       },
       redirectChain: [],
       scanLimits: demoLimits,
+      crawlConfig: null,
+      crawlLimits: null,
+      crawlProgress: null,
+      crawlPages: [],
+      linkSummary: null,
       limitations: [],
       findings: [],
       findingCount: 0,
@@ -150,10 +232,12 @@ export class RunService {
 
     // Reserve the lock before the first await so concurrent requests cannot race past it.
     this.activeRunId = runId;
+    this.activeAbortController = new AbortController();
     try {
       await this.repository.createRun(initialRun);
     } catch (error) {
       this.activeRunId = null;
+      this.activeAbortController = null;
       throw error;
     }
 
@@ -162,6 +246,7 @@ export class RunService {
       targetUrl,
       'allow_demo_origin',
       demoLimits,
+      this.activeAbortController.signal,
     );
     return initialRun;
   }
@@ -206,8 +291,10 @@ export class RunService {
 
     const initialRun: RunRecord = {
       id: runId,
+      scanKind: 'single_page',
       sourceType: 'custom_url',
       targetId: null,
+      crawlFixtureId: null,
       targetName: validation.hostname,
       targetUrl: redactedTargetUrl,
       isControlledFixture: false,
@@ -216,6 +303,7 @@ export class RunService {
       siteOutcome: null,
       inspectionCoverage: 'legacy_unknown',
       coverageSummary: null,
+      terminationReason: null,
       renderSignals: null,
       currentStep: 'Queued for guarded external browser scan',
       createdAt,
@@ -234,6 +322,11 @@ export class RunService {
       },
       redirectChain: [],
       scanLimits: this.externalScanLimits,
+      crawlConfig: null,
+      crawlLimits: null,
+      crawlProgress: null,
+      crawlPages: [],
+      linkSummary: null,
       limitations: [],
       findings: [],
       findingCount: 0,
@@ -244,10 +337,12 @@ export class RunService {
     };
 
     this.activeRunId = runId;
+    this.activeAbortController = new AbortController();
     try {
       await this.repository.createRun(initialRun);
     } catch (error) {
       this.activeRunId = null;
+      this.activeAbortController = null;
       throw error;
     }
 
@@ -256,8 +351,366 @@ export class RunService {
       validation.url.toString(),
       'strict_public',
       this.externalScanLimits,
+      this.activeAbortController.signal,
     );
     return initialRun;
+  }
+
+  async startCrawlFixtureRun(
+    fixtureId: MultiPageFixtureId,
+    config: CrawlConfig,
+  ): Promise<RunRecord> {
+    this.assertNoActiveRun();
+    if (fixtureId !== 'multipage-demo') {
+      throw new HttpError(400, 'INVALID_FIXTURE', `Unknown crawl fixture: ${fixtureId}`);
+    }
+    const startUrl = resolveMultiPageFixtureUrl(this.demoSiteOrigin);
+    const limits = resolveCrawlLimitsSnapshot(config, { isDemoFixture: true });
+    const runId = randomUUID();
+    const createdAt = new Date().toISOString();
+
+    const initialRun: RunRecord = {
+      id: runId,
+      scanKind: 'site_crawl',
+      sourceType: 'demo_fixture',
+      targetId: null,
+      crawlFixtureId: fixtureId,
+      targetName: MULTI_PAGE_DEMO_TARGET.name,
+      targetUrl: startUrl,
+      isControlledFixture: true,
+      authorizationConfirmed: false,
+      executionStatus: 'queued',
+      siteOutcome: null,
+      inspectionCoverage: 'legacy_unknown',
+      coverageSummary: null,
+      terminationReason: null,
+      renderSignals: null,
+      currentStep: 'Queued for multi-page controlled fixture crawl',
+      createdAt,
+      startedAt: null,
+      completedAt: null,
+      totalDurationMs: null,
+      page: {
+        requestedUrl: startUrl,
+        finalUrl: null,
+        navigationSucceeded: false,
+        httpStatus: null,
+        pageTitle: null,
+        loadDurationMs: null,
+        observationDurationMs: 0,
+        redirectCount: 0,
+      },
+      redirectChain: [],
+      scanLimits: null,
+      crawlConfig: config,
+      crawlLimits: limits,
+      crawlProgress: emptyCrawlProgress(),
+      crawlPages: [],
+      linkSummary: emptyLinkCheckSummary(),
+      limitations: [],
+      findings: [],
+      findingCount: 0,
+      classificationCounts: emptyClassificationCounts(),
+      severityCounts: emptySeverityCounts(),
+      artifacts: [],
+      engineError: null,
+    };
+
+    this.activeRunId = runId;
+    this.activeAbortController = new AbortController();
+    try {
+      await this.repository.createRun(initialRun);
+    } catch (error) {
+      this.activeRunId = null;
+      this.activeAbortController = null;
+      throw error;
+    }
+
+    this.activeRunPromise = this.executeCrawlInBackground(
+      initialRun,
+      startUrl,
+      'allow_demo_origin',
+      config,
+      true,
+      this.activeAbortController.signal,
+    );
+    return initialRun;
+  }
+
+  async startExternalCrawlRun(
+    rawUrl: string,
+    authorized: boolean,
+    config: CrawlConfig,
+  ): Promise<RunRecord> {
+    if (!this.externalScanEnabled || !this.siteCrawlEnabled) {
+      throw new HttpError(
+        503,
+        'SITE_CRAWL_DISABLED',
+        'External website-wide crawling is currently disabled by server configuration.',
+      );
+    }
+    if (!authorized) {
+      throw new HttpError(
+        400,
+        'AUTHORIZATION_REQUIRED',
+        'You must confirm authorization covering the full intended crawl scope.',
+      );
+    }
+    this.assertNoActiveRun();
+
+    const limits = resolveCrawlLimitsSnapshot(config, { isDemoFixture: false });
+    const validation = await validateExternalUrlWithDns(rawUrl, {
+      allowedPorts: limits.allowedPorts,
+      lookupFn: this.lookupFn,
+    });
+    if (!validation.ok) {
+      throw new HttpError(400, 'URL_POLICY_REJECTED', validation.reason, {
+        reasonCode: validation.code,
+      });
+    }
+    this.assertNoActiveRun();
+
+    const runId = randomUUID();
+    const createdAt = new Date().toISOString();
+    const redactedTargetUrl = redactSensitiveUrl(validation.url.toString());
+
+    const initialRun: RunRecord = {
+      id: runId,
+      scanKind: 'site_crawl',
+      sourceType: 'custom_url',
+      targetId: null,
+      crawlFixtureId: null,
+      targetName: validation.hostname,
+      targetUrl: redactedTargetUrl,
+      isControlledFixture: false,
+      authorizationConfirmed: true,
+      executionStatus: 'queued',
+      siteOutcome: null,
+      inspectionCoverage: 'legacy_unknown',
+      coverageSummary: null,
+      terminationReason: null,
+      renderSignals: null,
+      currentStep: 'Queued for guarded website-wide crawl',
+      createdAt,
+      startedAt: null,
+      completedAt: null,
+      totalDurationMs: null,
+      page: {
+        requestedUrl: redactedTargetUrl,
+        finalUrl: null,
+        navigationSucceeded: false,
+        httpStatus: null,
+        pageTitle: null,
+        loadDurationMs: null,
+        observationDurationMs: 0,
+        redirectCount: 0,
+      },
+      redirectChain: [],
+      scanLimits: null,
+      crawlConfig: config,
+      crawlLimits: limits,
+      crawlProgress: emptyCrawlProgress(),
+      crawlPages: [],
+      linkSummary: emptyLinkCheckSummary(),
+      limitations: [],
+      findings: [],
+      findingCount: 0,
+      classificationCounts: emptyClassificationCounts(),
+      severityCounts: emptySeverityCounts(),
+      artifacts: [],
+      engineError: null,
+    };
+
+    this.activeRunId = runId;
+    this.activeAbortController = new AbortController();
+    try {
+      await this.repository.createRun(initialRun);
+    } catch (error) {
+      this.activeRunId = null;
+      this.activeAbortController = null;
+      throw error;
+    }
+
+    this.activeRunPromise = this.executeCrawlInBackground(
+      initialRun,
+      validation.url.toString(),
+      'strict_public',
+      config,
+      false,
+      this.activeAbortController.signal,
+    );
+    return initialRun;
+  }
+
+  private async executeCrawlInBackground(
+    initialRun: RunRecord,
+    startUrl: string,
+    urlPolicy: UrlPolicyMode,
+    config: CrawlConfig,
+    isDemoFixture: boolean,
+    abortSignal: AbortSignal,
+  ): Promise<void> {
+    const startedAt = new Date().toISOString();
+    let latestRun: RunRecord = {
+      ...initialRun,
+      executionStatus: 'running',
+      startedAt,
+      currentStep: 'Initializing website-wide crawl',
+    };
+    let finished = false;
+    let lastProgressWriteMs = 0;
+
+    try {
+      await this.repository.updateRun(latestRun);
+
+      const crawlResult = await this.crawlExecutor({
+        runId: initialRun.id,
+        startUrl,
+        urlPolicy,
+        config,
+        isDemoFixture,
+        respectRobotsTxt: true,
+        lookupFn: this.lookupFn,
+        abortSignal,
+        onProgress: (progress, step) => {
+          if (finished) return;
+          latestRun = { ...latestRun, crawlProgress: progress, currentStep: step };
+          const now = Date.now();
+          if (now - lastProgressWriteMs >= 250) {
+            lastProgressWriteMs = now;
+            void this.repository.updateRun(latestRun).catch((err: unknown) => {
+              console.warn('[api] Failed to persist crawl progress:', err);
+            });
+          }
+        },
+        onPageCompleted: async (pageRecord, screenshot, progress) => {
+          if (finished) return;
+          if (screenshot) {
+            await this.repository
+              .saveScreenshotArtifact({
+                runId: initialRun.id,
+                artifactId: screenshot.id,
+                buffer: screenshot.buffer,
+                width: screenshot.width,
+                height: screenshot.height,
+                capturedAt: screenshot.capturedAt,
+              })
+              .catch((err: unknown) => {
+                console.warn('[api] Failed to persist crawled page screenshot:', err);
+              });
+          }
+          await this.repository.saveCrawlPage(pageRecord).catch((err: unknown) => {
+            console.warn('[api] Failed to persist crawled page record:', err);
+          });
+          latestRun = {
+            ...latestRun,
+            crawlProgress: progress,
+            crawlPages: [
+              ...latestRun.crawlPages,
+              {
+                pageId: pageRecord.pageId,
+                requestedUrl: pageRecord.requestedUrl,
+                finalUrl: pageRecord.finalUrl,
+                depth: pageRecord.depth,
+                sourceUrls: pageRecord.sourceUrls,
+                pageTitle: pageRecord.pageTitle,
+                httpStatus: pageRecord.httpStatus,
+                executionStatus: pageRecord.executionStatus,
+                siteOutcome: pageRecord.siteOutcome,
+                inspectionCoverage: pageRecord.inspectionCoverage,
+                detectedIssues: pageRecord.detectedIssues,
+                potentialIssues: pageRecord.potentialIssues,
+                scanLimitations: pageRecord.scanLimitations,
+                informational: pageRecord.informational,
+                brokenLinksOnPage: pageRecord.brokenLinksOnPage,
+                loadDurationMs: pageRecord.loadDurationMs,
+                totalDurationMs: pageRecord.totalDurationMs,
+                redirectCount: pageRecord.redirectCount,
+                hasScreenshot: pageRecord.hasScreenshot,
+                screenshotArtifactId: pageRecord.screenshotArtifactId,
+                errorMessage: pageRecord.errorMessage,
+              },
+            ],
+          };
+          await this.repository.updateRun(latestRun).catch(() => undefined);
+        },
+      });
+
+      finished = true;
+      await this.repository.saveCrawlLinks(crawlResult.linksPayload);
+
+      const firstPage = crawlResult.pageSummaries[0];
+      const finalRun: RunRecord = {
+        ...latestRun,
+        executionStatus: crawlResult.executionStatus,
+        siteOutcome: crawlResult.siteOutcome,
+        inspectionCoverage: crawlResult.inspectionCoverage,
+        coverageSummary: crawlResult.coverageSummary,
+        terminationReason: crawlResult.terminationReason,
+        currentStep:
+          crawlResult.executionStatus === 'cancelled'
+            ? 'Crawl cancelled (partial results saved)'
+            : crawlResult.executionStatus === 'engine_error'
+              ? 'Stopped due to crawler engine error'
+              : `Crawl finished (${crawlResult.terminationReason.replace(/_/g, ' ')})`,
+        startedAt: crawlResult.startedAt,
+        completedAt: crawlResult.completedAt,
+        totalDurationMs: crawlResult.totalDurationMs,
+        page: {
+          requestedUrl: latestRun.targetUrl,
+          finalUrl: firstPage?.finalUrl ?? null,
+          navigationSucceeded: Boolean(
+            firstPage && firstPage.httpStatus !== null && firstPage.httpStatus < 400,
+          ),
+          httpStatus: firstPage?.httpStatus ?? null,
+          pageTitle: firstPage?.pageTitle ?? null,
+          loadDurationMs: firstPage?.loadDurationMs ?? null,
+          observationDurationMs: 0,
+          redirectCount: firstPage?.redirectCount ?? 0,
+        },
+        crawlConfig: crawlResult.crawlConfig,
+        crawlLimits: crawlResult.crawlLimits,
+        crawlProgress: crawlResult.crawlProgress,
+        crawlPages: crawlResult.pageSummaries,
+        linkSummary: crawlResult.linksPayload.summary,
+        limitations: crawlResult.limitations,
+        findings: crawlResult.findings,
+        findingCount: crawlResult.findings.length,
+        classificationCounts: crawlResult.classificationCounts,
+        severityCounts: countSeverities(crawlResult.findings),
+        engineError: crawlResult.engineError,
+      };
+      await this.repository.updateRun(finalRun);
+    } catch (error: unknown) {
+      finished = true;
+      const completedAt = new Date().toISOString();
+      const message = error instanceof Error ? error.message : String(error);
+      const hasPartial = latestRun.crawlPages.length > 0;
+      await this.repository
+        .updateRun({
+          ...latestRun,
+          executionStatus: 'engine_error',
+          terminationReason: 'engine_error',
+          siteOutcome: hasPartial ? 'inconclusive' : null,
+          inspectionCoverage: hasPartial ? 'partial' : 'unusable',
+          coverageSummary: 'Crawler orchestration failed unexpectedly.',
+          currentStep: 'Stopped due to unexpected API error',
+          completedAt,
+          totalDurationMs: Date.now() - Date.parse(startedAt),
+          engineError: {
+            code: 'API_CRAWL_ORCHESTRATION_ERROR',
+            message: message.slice(0, 1000),
+            timestamp: completedAt,
+          },
+        })
+        .catch((err: unknown) => {
+          console.error('[api] Failed to persist failed crawl record:', err);
+        });
+    } finally {
+      this.activeRunId = null;
+      this.activeAbortController = null;
+      this.activeRunPromise = null;
+    }
   }
 
   private async executeRunInBackground(
@@ -265,6 +718,7 @@ export class RunService {
     executionUrl: string,
     urlPolicy: UrlPolicyMode,
     limits: ScanLimitsSnapshot,
+    abortSignal: AbortSignal,
   ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
@@ -298,6 +752,7 @@ export class RunService {
         runTimeoutMs: limits.runTimeoutMs,
         limits,
         lookupFn: this.lookupFn,
+        abortSignal,
         onStep: persistStep,
       });
 
@@ -354,9 +809,17 @@ export class RunService {
         coverageSummary: engineResult.coverageSummary,
         renderSignals: engineResult.renderSignals,
         currentStep:
-          engineResult.executionStatus === 'engine_error'
-            ? 'Stopped due to engine error'
-            : 'Scan completed',
+          engineResult.executionStatus === 'cancelled'
+            ? 'Scan cancelled'
+            : engineResult.executionStatus === 'engine_error'
+              ? 'Stopped due to engine error'
+              : 'Scan completed',
+        terminationReason:
+          engineResult.executionStatus === 'cancelled'
+            ? 'cancelled'
+            : engineResult.executionStatus === 'engine_error'
+              ? 'engine_error'
+              : 'queue_exhausted',
         startedAt: engineResult.startedAt,
         completedAt: engineResult.completedAt,
         totalDurationMs: engineResult.totalDurationMs,
@@ -397,6 +860,7 @@ export class RunService {
       });
     } finally {
       this.activeRunId = null;
+      this.activeAbortController = null;
       this.activeRunPromise = null;
     }
   }
@@ -409,12 +873,47 @@ export class RunService {
     return this.repository.getRun(runId);
   }
 
+  async getCrawlPage(runId: string, pageId: string): Promise<CrawlPageRecord | null> {
+    return this.repository.getCrawlPage(runId, pageId);
+  }
+
+  async getCrawlLinks(
+    runId: string,
+    filters: { status?: string; q?: string } = {},
+  ): Promise<CrawlLinksPayload | null> {
+    const payload = await this.repository.getCrawlLinks(runId);
+    if (!payload) return null;
+    const statusFilter = filters.status?.trim().toLowerCase();
+    const queryFilter = filters.q?.trim().toLowerCase();
+    const match = (item: { destinationUrl: string; status: string; skipReason: string | null }) => {
+      if (statusFilter && statusFilter !== 'all') {
+        if (statusFilter === 'out_of_scope') {
+          if (item.skipReason !== 'out_of_scope') return false;
+        } else if (item.status !== statusFilter) {
+          return false;
+        }
+      }
+      if (queryFilter && !item.destinationUrl.toLowerCase().includes(queryFilter)) {
+        return false;
+      }
+      return true;
+    };
+    return {
+      ...payload,
+      groups: payload.groups.filter(match),
+      skippedLinks: payload.skippedLinks.filter(match),
+      outOfScopeLinks: payload.outOfScopeLinks.filter(match),
+    };
+  }
+
   async getArtifactFilePath(runId: string, artifactId: string): Promise<string | null> {
     const run = await this.repository.getRun(runId);
     if (!run) {
       return null;
     }
-    const hasArtifact = run.artifacts.some((artifact) => artifact.id === artifactId);
+    const hasArtifact =
+      run.artifacts.some((artifact) => artifact.id === artifactId) ||
+      run.crawlPages.some((page) => page.screenshotArtifactId === artifactId);
     if (!hasArtifact) {
       return null;
     }

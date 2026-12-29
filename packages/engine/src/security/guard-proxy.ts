@@ -15,6 +15,7 @@ import {
   redactSensitiveUrl,
 } from '@sitelens/shared';
 import { resolveAndValidateHost, type DnsLookupFn } from './ip-check.js';
+import type { CrawlBudget } from './crawl-budget.js';
 
 export interface PolicyBlockEvent {
   reasonCode: string;
@@ -36,6 +37,7 @@ export interface GuardProxyOptions {
   connectTimeoutMs?: number;
   idleTimeoutMs?: number;
   lookupFn?: DnsLookupFn;
+  budget?: CrawlBudget;
   onPolicyBlock?: (event: PolicyBlockEvent) => void;
   /** Strictly internal test hook; never exposed via API. */
   allowPrivateNetworkForTest?: boolean;
@@ -186,12 +188,13 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
     onOverflow: () => void,
   ): boolean => {
     stats.bytesTransferred += chunkLength;
-    if (stats.bytesTransferred > maxTransferBytes) {
+    const budgetExceeded = options.budget ? !options.budget.consumeBytes(chunkLength) : false;
+    if (budgetExceeded || stats.bytesTransferred > maxTransferBytes) {
       if (!stats.byteLimitReached) {
         stats.byteLimitReached = true;
         recordBlock(
           'TRANSFER_LIMIT_EXCEEDED',
-          `Scan exceeded the maximum transfer limit of ${maxTransferBytes} bytes.`,
+          `Scan exceeded the maximum transfer limit of ${options.budget?.maxTransferBytes ?? maxTransferBytes} bytes.`,
           activeTarget,
           'info',
         );
@@ -257,12 +260,15 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
       return;
     }
 
-    if (stats.connectionsAccepted >= maxRequests) {
+    const connectionBlocked = options.budget
+      ? !options.budget.tryConsumeConnection()
+      : stats.connectionsAccepted >= maxRequests;
+    if (connectionBlocked) {
       if (!stats.requestLimitReached) {
         stats.requestLimitReached = true;
         recordBlock(
           'REQUEST_LIMIT_EXCEEDED',
-          `Scan reached the maximum limit of ${maxRequests} outgoing requests.`,
+          `Scan reached the maximum limit of ${options.budget?.maxConnections ?? maxRequests} outgoing requests.`,
           rawUrl,
           'info',
         );
@@ -400,12 +406,15 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
       return;
     }
 
-    if (stats.connectionsAccepted >= maxRequests) {
+    const connectBlocked = options.budget
+      ? !options.budget.tryConsumeConnection()
+      : stats.connectionsAccepted >= maxRequests;
+    if (connectBlocked) {
       if (!stats.requestLimitReached) {
         stats.requestLimitReached = true;
         recordBlock(
           'REQUEST_LIMIT_EXCEEDED',
-          `Scan reached the maximum limit of ${maxRequests} outgoing connections.`,
+          `Scan reached the maximum limit of ${options.budget?.maxConnections ?? maxRequests} outgoing connections.`,
           affectedUrl,
           'info',
         );

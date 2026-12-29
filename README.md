@@ -2,11 +2,12 @@
 
 **SiteLens QA** is a local-first, modular automated website and web application testing platform built with TypeScript, React, Express, and Playwright. It is designed to inspect websites deterministically, capture reproducible evidence (findings + screenshots), and evolve over time into a commercial QA service tool or standalone SaaS platform.
 
-> **Current Stage:** Phase 2A.1 (Accuracy, Reliability & False-Positive Prevention)  
-> **Two Distinct Modes:**
+> **Current Stage:** Phase 2B (Multi-Page Crawling & Broken-Link Detection)  
+> **Three Distinct Modes:**
 >
-> - **Demonstration Mode:** Permanent controlled local fixtures (`/healthy` and `/faulty` on `127.0.0.1:4174`).
-> - **Website Scan Mode:** Observational, single-page scanning of authorized public `http://` and `https://` websites protected by a per-run authenticated guard proxy (see [docs/NETWORK_SAFETY.md](./docs/NETWORK_SAFETY.md)). Full-site crawling and broken-link traversal are deferred to Phase 2B.
+> - **Demonstration Mode (`Demo Fixtures`):** Permanent controlled single-page fixtures (`/healthy` and `/faulty` on `127.0.0.1:4174`).
+> - **Single-Page Website Scan (`Website URL`):** Observational, single-page scanning of authorized public `http://` and `https://` websites protected by a per-run authenticated guard proxy (see [docs/NETWORK_SAFETY.md](./docs/NETWORK_SAFETY.md)).
+> - **Website-Wide Scan (`Site Crawl`):** Bounded sequential breadth-first multi-page crawling with `HEAD → GET` broken-link detection, shared crawl-wide budgets, live progress, cancellation, and startup crash recovery (plus an isolated local `/multipage/*` fixture for deterministic testing).
 
 ## Prerequisites
 
@@ -40,7 +41,7 @@
    - **Backend API (`apps/api`):** http://127.0.0.1:3001 (proxied via `/api` in dev)
    - **Demo Fixture Server (`fixtures/demo-site`):** http://127.0.0.1:4174
 
-4. Open http://127.0.0.1:5173, pick **Healthy Storefront Demo** or **Faulty Diagnostics Demo**, and click **Run Scan**.
+4. Open http://127.0.0.1:5173, pick **Healthy Storefront Demo**, **Faulty Diagnostics Demo**, or switch to **Site Crawl** to inspect the controlled multi-page fixture or an authorized public site.
 
 ## Common Commands
 
@@ -61,23 +62,22 @@
 ## Project Structure
 
 ```text
-packages/shared/       Zod validation schemas, TypeScript types, authorized demo target list
-packages/engine/       Reusable Playwright + Chromium testing engine and check modules
-fixtures/demo-site/    Isolated localhost server serving /healthy and /faulty demo pages
-apps/api/              Express 5 local API server, concurrency lock, JSON/PNG storage
-apps/web/              React + Vite + Tailwind CSS QA dashboard
-tests/e2e/             End-to-end Playwright test of the dashboard workflow
-docs/                  Architecture, roadmap, project status, and testing documentation
-data/                  Runtime-only run JSON records & PNG screenshots (gitignored)
+packages/shared/       Zod schemas, crawl presets/limits, URL policy, authorized fixture targets
+packages/engine/       Playwright + Chromium engine, check modules, security guard, BFS crawler & link checker
+fixtures/demo-site/    Isolated localhost server serving /healthy, /faulty, and /multipage/*
+apps/api/              Express 5 API server, single-run lock, cancel/recovery, JSON/PNG storage
+apps/web/              React + Vite + Tailwind CSS QA dashboard (3 scan modes + crawl views)
+tests/e2e/             End-to-end Playwright test of the dashboard workflow (isolated ports)
+data/                  Runtime-only run JSONs, crawl-pages, and PNG screenshots (gitignored)
 ```
 
 ## Documentation
 
 - [AGENTS.md](./AGENTS.md) — Development rules and instructions for AI coding agents
-- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Component boundaries, data flow, state model, severity rubric
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Component boundaries, data flow, state model, crawler & storage layout
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Planned future development phases
 - [docs/PROJECT_STATUS.md](./docs/PROJECT_STATUS.md) — Current progress, known limitations, and next steps
-- [docs/NETWORK_SAFETY.md](./docs/NETWORK_SAFETY.md) — Phase 2A SSRF, guard proxy, redirect, and limit policy
+- [docs/NETWORK_SAFETY.md](./docs/NETWORK_SAFETY.md) — SSRF, guard proxy, redirect handoff, crawl scope & limit policy
 - [docs/TESTING.md](./docs/TESTING.md) — Automated and manual verification strategy and fixture expectations
 
 ## Automatic Git Backup Hook
@@ -97,5 +97,5 @@ This repository includes `.githooks/post-commit`, which automatically pushes eac
 ## Safety & Responsible Use
 
 - Only test websites you own or have explicit permission to inspect.
-- Website Scan Mode requires explicit authorization confirmation, enforces an outbound guard proxy blocking loopback/private/link-local/reserved IPv4 & IPv6 targets, restricts methods to `GET`/`HEAD`/`OPTIONS`, and verifies TLS certificates strictly.
-- No credentials, API keys, external deployments, or paid services are used in Phase 0–2A.
+- Website URL and Site Crawl modes require explicit authorization confirmation, enforce an outbound guard proxy blocking loopback/private/link-local/reserved IPv4 & IPv6 targets, restrict methods to `GET`/`HEAD`/`OPTIONS`, and verify TLS certificates strictly.
+- No credentials, API keys, external deployments, or paid services are used in Phase 0–2B.

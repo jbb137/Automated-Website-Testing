@@ -29,6 +29,7 @@ export function createHealthRouter(config: ApiConfig, runService: RunService): R
       demoSiteOrigin: config.demoSiteOrigin,
       demoSiteAvailable,
       externalScanEnabled: config.externalScanEnabled,
+      siteCrawlEnabled: config.siteCrawlEnabled,
       externalScanLimits: config.externalScanLimits,
       activeRunId: runService.getActiveRunId(),
     };

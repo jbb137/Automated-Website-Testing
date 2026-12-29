@@ -6,7 +6,7 @@ import {
   type ScanLimitsSnapshot,
 } from '@sitelens/shared';
 
-export const API_VERSION = '0.2.1-phase2a1';
+export const API_VERSION = '0.2.2-phase2b';
 
 export interface ApiConfig {
   host: string;
@@ -18,6 +18,7 @@ export interface ApiConfig {
   screenshotTimeoutMs: number;
   runTimeoutMs: number;
   externalScanEnabled: boolean;
+  siteCrawlEnabled: boolean;
   externalScanLimits: ScanLimitsSnapshot;
 }
 
@@ -49,6 +50,7 @@ export function loadApiConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
     screenshotTimeoutMs: overrides.screenshotTimeoutMs ?? 10_000,
     runTimeoutMs: overrides.runTimeoutMs ?? 45_000,
     externalScanEnabled: overrides.externalScanEnabled ?? true,
+    siteCrawlEnabled: overrides.siteCrawlEnabled ?? true,
     externalScanLimits: overrides.externalScanLimits ?? {
       navigationTimeoutMs: DEFAULT_EXTERNAL_SCAN_LIMITS.navigationTimeoutMs,
       observationWindowMs: DEFAULT_EXTERNAL_SCAN_LIMITS.observationWindowMs,

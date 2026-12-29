@@ -1,15 +1,28 @@
-import { AlertOctagon, AlertTriangle, CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { AlertOctagon, AlertTriangle, CheckCircle2, Loader2, Square, XCircle } from 'lucide-react';
 import type { RunRecord } from '@sitelens/shared';
-import { coverageMeta, formatTimestamp, outcomeBadge } from '../lib/format.js';
+import {
+  coverageMeta,
+  formatTimestamp,
+  outcomeBadge,
+  terminationReasonLabel,
+} from '../lib/format.js';
 
 interface RunStatusBannerProps {
   run: RunRecord;
+  onCancel?: () => void;
+  isCancelling?: boolean;
 }
 
-export function RunStatusBanner({ run }: RunStatusBannerProps) {
+export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStatusBannerProps) {
   const badge = outcomeBadge(run);
   const coverage = coverageMeta(run.inspectionCoverage);
-  const sourceLabel = run.isControlledFixture ? 'Controlled Demo Fixture' : 'External Website';
+  const sourceLabel = run.isControlledFixture
+    ? run.scanKind === 'site_crawl'
+      ? 'Controlled Multi-Page Fixture'
+      : 'Controlled Demo Fixture'
+    : run.scanKind === 'site_crawl'
+      ? 'External Site Crawl'
+      : 'External Website';
   const sourceBadgeClass = run.isControlledFixture
     ? 'bg-white/80 text-slate-600 ring-slate-200'
     : 'bg-sky-50 text-sky-800 ring-sky-200';
@@ -39,7 +52,59 @@ export function RunStatusBanner({ run }: RunStatusBannerProps) {
             <p className="mt-0.5 text-xs text-slate-700">{run.currentStep}</p>
           </div>
         </div>
-        <div className="font-mono text-[11px] text-slate-500">{run.id}</div>
+        <div className="flex items-center gap-2">
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={isCancelling}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-60"
+            >
+              <Square className="h-3 w-3 fill-current" />
+              {isCancelling ? 'Cancelling...' : 'Cancel Scan'}
+            </button>
+          )}
+          <div className="font-mono text-[11px] text-slate-500">{run.id}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (run.executionStatus === 'cancelled' || run.executionStatus === 'interrupted') {
+    return (
+      <div role="status" className="rounded-xl border border-slate-300 bg-slate-100/80 p-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <AlertOctagon className="mt-0.5 h-5 w-5 shrink-0 text-slate-700" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-slate-900">{run.targetName}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${badge.className}`}
+                >
+                  {badge.label}
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${coverage.className}`}
+                >
+                  {coverage.label}
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${sourceBadgeClass}`}
+                >
+                  {sourceLabel}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-700">
+                {run.coverageSummary ?? terminationReasonLabel(run.terminationReason)}
+              </p>
+            </div>
+          </div>
+          <div className="text-left text-[11px] text-slate-600 sm:text-right">
+            <div className="font-mono break-all">{run.targetUrl}</div>
+            <div>{formatTimestamp(run.completedAt)}</div>
+          </div>
+        </div>
       </div>
     );
   }

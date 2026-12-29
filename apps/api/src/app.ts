@@ -31,6 +31,9 @@ export function createApiApp(config: ApiConfig, dependencies: AppDependencies = 
       navigationTimeoutMs: config.navigationTimeoutMs,
       screenshotTimeoutMs: config.screenshotTimeoutMs,
       runTimeoutMs: config.runTimeoutMs,
+      externalScanEnabled: config.externalScanEnabled,
+      siteCrawlEnabled: config.siteCrawlEnabled,
+      externalScanLimits: config.externalScanLimits,
       scanExecutor: dependencies.scanExecutor,
     });
 

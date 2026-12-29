@@ -1,0 +1,993 @@
+import { randomUUID } from 'node:crypto';
+import { chromium, type Browser } from 'playwright';
+import {
+  countClassifications,
+  countSeverities,
+  emptyCrawlProgress,
+  emptyLinkCheckSummary,
+  redactSensitiveUrl,
+  resolveCrawlLimitsSnapshot,
+  sanitizeEvidenceRecord,
+  sanitizeEvidenceText,
+  type ClassificationCounts,
+  type CrawlConfig,
+  type CrawlLimitsSnapshot,
+  type CrawlLinksPayload,
+  type CrawlPageRecord,
+  type CrawlPageSummary,
+  type CrawlProgress,
+  type EngineError,
+  type ExecutionStatus,
+  type Finding,
+  type InspectionCoverage,
+  type LinkCheckGroup,
+  type LinkSkipReason,
+  type LinkSourceRef,
+  type RobotsStatus,
+  type ScanLimitation,
+  type SiteOutcome,
+  type TerminationReason,
+} from '@sitelens/shared';
+import type { CapturedScreenshot } from '../modules/screenshot.js';
+import { inspectPageInBrowser, type UrlPolicyMode } from '../runner.js';
+import { buildHardenedChromiumArgs } from '../security/browser-guard.js';
+import { CrawlBudget } from '../security/crawl-budget.js';
+import { startGuardProxy, type GuardProxyHandle } from '../security/guard-proxy.js';
+import { validateExternalUrlWithDns, type DnsLookupFn } from '../security/ip-check.js';
+import { evaluateLinkEligibility, safeLinkLabel } from './exclusions.js';
+import {
+  runBrokenLinkChecks,
+  type CrawledDestinationRecord,
+  type DiscoveredLinkEntry,
+} from './link-checker.js';
+import { extractPageLinks, type PageLinksExtraction } from './link-extractor.js';
+import { fetchRobotsPolicy, type ParsedRobotsPolicy } from './robots.js';
+import { deriveCrawlScope, isWithinCrawlScope, normalizeDiscoveredUrl } from './url-normalizer.js';
+
+export interface CrawlWebsiteInput {
+  runId?: string;
+  startUrl: string;
+  urlPolicy?: UrlPolicyMode;
+  config: CrawlConfig;
+  limitsOverride?: Partial<CrawlLimitsSnapshot>;
+  abortSignal?: AbortSignal;
+  isDemoFixture?: boolean;
+  respectRobotsTxt?: boolean;
+  lookupFn?: DnsLookupFn;
+  allowPrivateNetworkForTest?: boolean;
+  onProgress?: (progress: CrawlProgress, step: string) => void | Promise<void>;
+  onPageCompleted?: (
+    pageRecord: CrawlPageRecord,
+    screenshot: CapturedScreenshot | null,
+    progress: CrawlProgress,
+  ) => void | Promise<void>;
+}
+
+export interface CrawlWebsiteResult {
+  runId: string;
+  executionStatus: ExecutionStatus;
+  siteOutcome: SiteOutcome | null;
+  inspectionCoverage: InspectionCoverage;
+  coverageSummary: string;
+  terminationReason: TerminationReason;
+  startedAt: string;
+  completedAt: string;
+  totalDurationMs: number;
+  crawlConfig: CrawlConfig;
+  crawlLimits: CrawlLimitsSnapshot;
+  crawlProgress: CrawlProgress;
+  pageSummaries: CrawlPageSummary[];
+  pageRecords: CrawlPageRecord[];
+  linksPayload: CrawlLinksPayload;
+  findings: Finding[];
+  classificationCounts: ClassificationCounts;
+  limitations: ScanLimitation[];
+  engineError: EngineError | null;
+}
+
+interface QueueItem {
+  url: string;
+  normalizedUrl: string;
+  depth: number;
+  sourceUrls: string[];
+}
+
+function delay(ms: number, abortSignal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || abortSignal?.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolveDelay) => {
+    const timer = setTimeout(() => {
+      abortSignal?.removeEventListener('abort', onAbort);
+      resolveDelay();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolveDelay();
+    };
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function addSourceRef(target: LinkSourceRef[], sourcePageUrl: string, linkText: string): void {
+  const existing = target.some(
+    (item) => item.sourcePageUrl === sourcePageUrl && item.linkText === linkText,
+  );
+  if (!existing) {
+    target.push({ sourcePageUrl, linkText });
+  }
+}
+
+export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsiteResult> {
+  const runId = input.runId ?? randomUUID();
+  const urlPolicy: UrlPolicyMode = input.urlPolicy ?? 'strict_public';
+  const isStrictPublic = urlPolicy === 'strict_public';
+  const isDemoFixture = input.isDemoFixture ?? !isStrictPublic;
+  const startedAtMs = Date.now();
+  const startedAt = new Date(startedAtMs).toISOString();
+
+  const resolvedDefaults = resolveCrawlLimitsSnapshot(input.config, { isDemoFixture });
+  const crawlLimits: CrawlLimitsSnapshot = {
+    ...resolvedDefaults,
+    ...input.limitsOverride,
+    allowedMethods: input.limitsOverride?.allowedMethods ?? resolvedDefaults.allowedMethods,
+    allowedPorts: input.limitsOverride?.allowedPorts ?? resolvedDefaults.allowedPorts,
+  };
+
+  const budget = new CrawlBudget({
+    maxRequests: crawlLimits.maxRequests,
+    maxTransferBytes: crawlLimits.maxTransferBytes,
+    maxDurationMs: crawlLimits.maxCrawlDurationMs,
+    maxConnections: Math.max(crawlLimits.maxRequests * 2, 120),
+  });
+
+  const progress: CrawlProgress = emptyCrawlProgress();
+  const pageSummaries: CrawlPageSummary[] = [];
+  const pageRecords: CrawlPageRecord[] = [];
+  const aggregatedFindings: Finding[] = [];
+  const seenFindingDedupeKeys = new Set<string>();
+  const limitationsMap = new Map<string, ScanLimitation>();
+  const addLimitation = (lim: ScanLimitation) => {
+    limitationsMap.set(lim.code, {
+      ...lim,
+      message: sanitizeEvidenceText(lim.message),
+    });
+  };
+
+  if (isStrictPublic) {
+    addLimitation({
+      code: 'OBSERVATIONAL_ONLY',
+      message:
+        'Website-wide crawl is observational only: no logins, forms, button clicks, or state-changing requests. Query-string links and hash-based SPA routes are excluded by default.',
+    });
+  }
+
+  let normalizedStartUrl = input.startUrl;
+  let preflightError: string | null = null;
+  try {
+    const parsedStart = new URL(input.startUrl);
+    parsedStart.hash = '';
+    if (
+      (parsedStart.protocol === 'http:' && parsedStart.port === '80') ||
+      (parsedStart.protocol === 'https:' && parsedStart.port === '443')
+    ) {
+      parsedStart.port = '';
+    }
+    normalizedStartUrl = parsedStart.toString();
+  } catch {
+    preflightError = 'Start URL could not be parsed as a valid http:// or https:// address.';
+  }
+
+  if (!preflightError && isStrictPublic) {
+    const preflight = await validateExternalUrlWithDns(normalizedStartUrl, {
+      allowedPorts: crawlLimits.allowedPorts,
+      lookupFn: input.lookupFn,
+      allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
+    });
+    if (!preflight.ok) {
+      preflightError = preflight.reason;
+    }
+  }
+
+  if (preflightError) {
+    const completedAt = new Date().toISOString();
+    addLimitation({ code: 'START_URL_BLOCKED', message: preflightError });
+    return {
+      runId,
+      executionStatus: 'completed',
+      siteOutcome: 'inconclusive',
+      inspectionCoverage: 'blocked',
+      coverageSummary: preflightError,
+      terminationReason: 'engine_error',
+      startedAt,
+      completedAt,
+      totalDurationMs: Date.now() - startedAtMs,
+      crawlConfig: input.config,
+      crawlLimits,
+      crawlProgress: progress,
+      pageSummaries: [],
+      pageRecords: [],
+      linksPayload: {
+        runId,
+        summary: emptyLinkCheckSummary(),
+        groups: [],
+        skippedLinks: [],
+        outOfScopeLinks: [],
+      },
+      findings: [],
+      classificationCounts: countClassifications([]),
+      limitations: Array.from(limitationsMap.values()),
+      engineError: null,
+    };
+  }
+
+  const scope = deriveCrawlScope(normalizedStartUrl);
+  const effectiveAllowedPorts = isStrictPublic
+    ? crawlLimits.allowedPorts
+    : Array.from(new Set([...crawlLimits.allowedPorts, scope.port]));
+  const resources: { guardProxy: GuardProxyHandle | null; browser: Browser | null } = {
+    guardProxy: null,
+    browser: null,
+  };
+
+  const queue: QueueItem[] = [
+    {
+      url: normalizedStartUrl,
+      normalizedUrl: normalizedStartUrl,
+      depth: 0,
+      sourceUrls: [],
+    },
+  ];
+  const queuedOrVisited = new Set<string>([normalizedStartUrl]);
+  const redirectAliasToCanonical = new Map<string, string>();
+  const crawledDestinationMap = new Map<string, CrawledDestinationRecord>();
+  const internalLinkInventory = new Map<string, DiscoveredLinkEntry>();
+  const skippedLinkGroups = new Map<string, LinkCheckGroup>();
+  const outOfScopeGroups = new Map<string, LinkCheckGroup>();
+  let totalDiscoveredLinks = 0;
+  let skippedForDepthCount = 0;
+  let terminationReason: TerminationReason = 'queue_exhausted';
+  let executionStatus: ExecutionStatus = 'completed';
+  let engineError: EngineError | null = null;
+  let screenshotBytesStored = 0;
+  let screenshotLimitNoted = false;
+  let extractionTruncatedNoted = false;
+
+  const recordSkipGroup = (
+    map: Map<string, LinkCheckGroup>,
+    destinationUrl: string,
+    skipReason: LinkSkipReason,
+    message: string,
+    sourcePageUrl: string,
+    linkText: string,
+  ) => {
+    const redacted = redactSensitiveUrl(destinationUrl);
+    const key = `${skipReason}|${redacted}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.occurrenceCount += 1;
+      addSourceRef(existing.sourcePages, sourcePageUrl, linkText);
+      return;
+    }
+    map.set(key, {
+      destinationUrl: redacted,
+      status: 'skipped',
+      skipReason,
+      httpStatus: null,
+      methodUsed: 'none',
+      reusedFromPageInspection: false,
+      redirectChain: [],
+      sourcePages: [{ sourcePageUrl, linkText }],
+      occurrenceCount: 1,
+      message,
+      timestamp: new Date().toISOString(),
+      diagnostic: {},
+    });
+  };
+
+  const syncProgressStats = () => {
+    const stats = budget.getStats();
+    progress.elapsedMs = Date.now() - startedAtMs;
+    progress.pagesPending = queue.length;
+    progress.requestsUsed = stats.requestsUsed;
+    progress.bytesTransferred = stats.bytesTransferred;
+    progress.screenshotBytesStored = screenshotBytesStored;
+    const cls = countClassifications(aggregatedFindings);
+    progress.detectedIssuesSoFar = cls.detectedIssues;
+    progress.potentialIssuesSoFar = cls.potentialIssues;
+    progress.limitationsSoFar = cls.scanLimitations;
+  };
+
+  const addUniqueFinding = (finding: Finding) => {
+    const dedupeKey = `${finding.module}|${finding.category}|${finding.classification}|${finding.title}|${finding.affectedUrl}`;
+    if (seenFindingDedupeKeys.has(dedupeKey)) {
+      return;
+    }
+    seenFindingDedupeKeys.add(dedupeKey);
+    aggregatedFindings.push(finding);
+  };
+
+  progress.pagesDiscovered = 1;
+  progress.pagesPending = 1;
+
+  try {
+    await input.onProgress?.({ ...progress }, 'Starting crawl guard proxy and isolated browser');
+
+    // ALWAYS route BOTH strict_public external crawls AND controlled multi-page fixture crawls
+    // through the single guard-proxy + CrawlBudget choke point (fixture uses allowPrivateNetworkForTest=true).
+    resources.guardProxy = await startGuardProxy({
+      allowedPorts: effectiveAllowedPorts,
+      allowedMethods: crawlLimits.allowedMethods,
+      maxRequests: crawlLimits.maxRequests,
+      maxTransferBytes: crawlLimits.maxTransferBytes,
+      budget,
+      lookupFn: input.lookupFn,
+      allowPrivateNetworkForTest: isStrictPublic ? input.allowPrivateNetworkForTest : true,
+    });
+
+    resources.browser = await chromium.launch({
+      headless: true,
+      args: buildHardenedChromiumArgs(),
+      proxy: {
+        server: resources.guardProxy.serverUrl,
+        username: resources.guardProxy.username,
+        password: resources.guardProxy.password,
+      },
+    });
+
+    // Optional robots.txt fetch (politeness layer on top of explicit authorization).
+    let robotsPolicy: ParsedRobotsPolicy = {
+      rules: [],
+      crawlDelayMs: null,
+      isAllowed: () => true,
+    };
+    let robotsStatus: RobotsStatus = 'not_checked';
+    if (input.respectRobotsTxt !== false && !input.abortSignal?.aborted) {
+      const robotsRes = await fetchRobotsPolicy({
+        origin: scope.origin,
+        proxy: resources.guardProxy,
+        budget,
+        allowedPorts: effectiveAllowedPorts,
+        lookupFn: input.lookupFn,
+        allowPrivateNetworkForTest: isStrictPublic ? input.allowPrivateNetworkForTest : true,
+        abortSignal: input.abortSignal,
+      });
+      robotsStatus = robotsRes.status;
+      robotsPolicy = robotsRes.policy;
+      progress.robotsStatus = robotsStatus;
+      if (robotsRes.message) {
+        addLimitation({
+          code: `ROBOTS_${robotsRes.status.toUpperCase()}`,
+          message: robotsRes.message,
+        });
+      }
+      if (robotsStatus === 'rate_limited') {
+        terminationReason = 'rate_limited';
+      }
+    }
+
+    const effectiveDelayMs = Math.max(
+      crawlLimits.requestDelayMs,
+      isStrictPublic ? (robotsPolicy.crawlDelayMs ?? 0) : 0,
+    );
+
+    // Deterministic sequential BFS crawl loop.
+    while (queue.length > 0 && terminationReason === 'queue_exhausted') {
+      if (input.abortSignal?.aborted) {
+        terminationReason = 'cancelled';
+        executionStatus = 'cancelled';
+        break;
+      }
+      if (budget.isTimeExpired()) {
+        terminationReason = 'time_limit_reached';
+        addLimitation({
+          code: 'TIME_LIMIT_REACHED',
+          message: `Crawl stopped after reaching the ${Math.round(crawlLimits.maxCrawlDurationMs / 1000)}s duration limit.`,
+        });
+        break;
+      }
+      if (progress.pagesAttempted >= crawlLimits.maxPagesAttempted) {
+        terminationReason = 'page_limit_reached';
+        addLimitation({
+          code: 'PAGE_LIMIT_REACHED',
+          message: `Crawl stopped after attempting the configured maximum of ${crawlLimits.maxPagesAttempted} page(s).`,
+        });
+        break;
+      }
+      if (budget.getStats().requestLimitReached) {
+        terminationReason = 'request_limit_reached';
+        addLimitation({
+          code: 'REQUEST_LIMIT_REACHED',
+          message: `Crawl stopped after reaching the crawl-wide limit of ${crawlLimits.maxRequests} outgoing requests.`,
+        });
+        break;
+      }
+      if (budget.getStats().byteLimitReached) {
+        terminationReason = 'byte_limit_reached';
+        addLimitation({
+          code: 'BYTE_LIMIT_REACHED',
+          message: `Crawl stopped after reaching the crawl-wide transfer cap of ${crawlLimits.maxTransferBytes} bytes.`,
+        });
+        break;
+      }
+
+      const item = queue.shift()!;
+      if (redirectAliasToCanonical.has(item.normalizedUrl)) {
+        progress.pagesSkipped += 1;
+        recordSkipGroup(
+          skippedLinkGroups,
+          item.url,
+          'duplicate_alias',
+          'URL already visited via redirect alias.',
+          item.sourceUrls[0] ?? item.url,
+          '',
+        );
+        continue;
+      }
+
+      if (progress.pagesAttempted > 0 && effectiveDelayMs > 0) {
+        await delay(effectiveDelayMs, input.abortSignal);
+        if (input.abortSignal?.aborted) {
+          terminationReason = 'cancelled';
+          executionStatus = 'cancelled';
+          break;
+        }
+      }
+
+      progress.pagesAttempted += 1;
+      progress.currentPageUrl = redactSensitiveUrl(item.url);
+      syncProgressStats();
+      await input.onProgress?.(
+        { ...progress },
+        `Inspecting page ${progress.pagesAttempted}/${crawlLimits.maxPagesAttempted}: ${redactSensitiveUrl(item.url)}`,
+      );
+
+      let extraction: PageLinksExtraction | null = null;
+      const shouldCaptureScreenshot =
+        input.config.captureScreenshots &&
+        screenshotBytesStored < crawlLimits.maxTotalScreenshotBytes;
+
+      const pageId = randomUUID();
+      const pageResult = await inspectPageInBrowser({
+        runId,
+        targetUrl: item.url,
+        // Always run through strict_public browser-guard (using allowPrivateNetworkForTest=true for demo fixture)
+        // so redirects, methods, WebSockets, downloads, popups, and CrawlBudget work identically everywhere.
+        urlPolicy: 'strict_public',
+        browser: resources.browser,
+        guardProxy: resources.guardProxy,
+        budget,
+        scopePredicate: (candidate) => isWithinCrawlScope(candidate, scope),
+        limits: {
+          navigationTimeoutMs: crawlLimits.pageNavigationTimeoutMs,
+          observationWindowMs: crawlLimits.pageObservationWindowMs,
+          runTimeoutMs: crawlLimits.pageRunTimeoutMs,
+          maxRedirects: crawlLimits.maxRedirects,
+          maxRequests: crawlLimits.maxRequests,
+          maxTransferBytes: crawlLimits.maxTransferBytes,
+          allowedMethods: crawlLimits.allowedMethods,
+          allowedPorts: effectiveAllowedPorts,
+        },
+        screenshotTimeoutMs: 10_000,
+        captureScreenshotEnabled: shouldCaptureScreenshot,
+        lookupFn: input.lookupFn,
+        allowPrivateNetworkForTest: isStrictPublic ? input.allowPrivateNetworkForTest : true,
+        abortSignal: input.abortSignal,
+        afterRender: async (livePage) => {
+          extraction = await extractPageLinks(livePage);
+        },
+      });
+
+      if (pageResult.executionStatus === 'cancelled' || input.abortSignal?.aborted) {
+        terminationReason = 'cancelled';
+        executionStatus = 'cancelled';
+        break;
+      }
+
+      if (pageResult.screenshot) {
+        if (
+          screenshotBytesStored + pageResult.screenshot.buffer.byteLength <=
+          crawlLimits.maxTotalScreenshotBytes
+        ) {
+          screenshotBytesStored += pageResult.screenshot.buffer.byteLength;
+        } else if (!screenshotLimitNoted) {
+          screenshotLimitNoted = true;
+          addLimitation({
+            code: 'SCREENSHOT_STORAGE_LIMIT_REACHED',
+            message: `Stopped storing additional screenshots after reaching ${Math.round(crawlLimits.maxTotalScreenshotBytes / (1024 * 1024))} MB limit.`,
+          });
+        }
+      }
+
+      const finalUrl = pageResult.page.finalUrl ?? item.url;
+      let canonicalKey = item.normalizedUrl;
+      if (pageResult.page.finalUrl) {
+        const normalizedFinal = normalizeDiscoveredUrl(pageResult.page.finalUrl, item.url);
+        if (normalizedFinal.ok) {
+          canonicalKey = normalizedFinal.normalizedUrl;
+          if (canonicalKey !== item.normalizedUrl) {
+            redirectAliasToCanonical.set(canonicalKey, canonicalKey);
+            redirectAliasToCanonical.set(item.normalizedUrl, canonicalKey);
+          }
+        }
+      }
+
+      const destRecord: CrawledDestinationRecord = {
+        httpStatus: pageResult.page.httpStatus,
+        finalUrl: pageResult.page.finalUrl,
+        redirectChain: pageResult.redirectChain,
+        navigationSucceeded: pageResult.page.navigationSucceeded,
+        errorMessage: pageResult.engineError?.message ?? pageResult.findings[0]?.title ?? null,
+      };
+      crawledDestinationMap.set(item.normalizedUrl, destRecord);
+      crawledDestinationMap.set(canonicalKey, destRecord);
+
+      if (pageResult.executionStatus === 'completed' && pageResult.page.navigationSucceeded) {
+        progress.pagesInspected += 1;
+      } else if (pageResult.executionStatus === 'completed') {
+        progress.pagesFailed += 1;
+      } else {
+        progress.pagesFailed += 1;
+      }
+
+      // Build child page record & summary.
+      const artifacts = pageResult.screenshot
+        ? [
+            {
+              id: pageResult.screenshot.id,
+              runId,
+              kind: 'screenshot' as const,
+              mimeType: 'image/png' as const,
+              fileName: `${pageResult.screenshot.id}.png`,
+              sizeBytes: pageResult.screenshot.buffer.byteLength,
+              width: pageResult.screenshot.width,
+              height: pageResult.screenshot.height,
+              capturedAt: pageResult.screenshot.capturedAt,
+              url: `/api/runs/${runId}/artifacts/${pageResult.screenshot.id}`,
+            },
+          ]
+        : [];
+
+      const pageFindings = pageResult.findings;
+      for (const finding of pageFindings) {
+        addUniqueFinding(finding);
+      }
+
+      const extracted = extraction as PageLinksExtraction | null;
+      const pageSummary: CrawlPageSummary = {
+        pageId,
+        requestedUrl: redactSensitiveUrl(item.url),
+        finalUrl: pageResult.page.finalUrl ? redactSensitiveUrl(pageResult.page.finalUrl) : null,
+        depth: item.depth,
+        sourceUrls: item.sourceUrls.map((u) => redactSensitiveUrl(u)),
+        pageTitle: pageResult.page.pageTitle,
+        httpStatus: pageResult.page.httpStatus,
+        executionStatus: pageResult.executionStatus,
+        siteOutcome: pageResult.siteOutcome,
+        inspectionCoverage: pageResult.inspectionCoverage,
+        detectedIssues: pageResult.classificationCounts.detectedIssues,
+        potentialIssues: pageResult.classificationCounts.potentialIssues,
+        scanLimitations: pageResult.classificationCounts.scanLimitations,
+        informational: pageResult.classificationCounts.informational,
+        brokenLinksOnPage: 0,
+        loadDurationMs: pageResult.page.loadDurationMs,
+        totalDurationMs: pageResult.totalDurationMs,
+        redirectCount: pageResult.redirectChain.length,
+        hasScreenshot: artifacts.length > 0,
+        screenshotArtifactId: artifacts[0]?.id ?? null,
+        errorMessage: pageResult.engineError?.message ?? null,
+      };
+
+      const pageRecord: CrawlPageRecord = {
+        ...pageSummary,
+        runId,
+        baseUri: extracted ? redactSensitiveUrl(extracted.baseUri) : null,
+        discoveredLinkCount: extracted?.links.length ?? 0,
+        coverageSummary: pageResult.coverageSummary,
+        renderSignals: pageResult.renderSignals,
+        redirectChain: pageResult.redirectChain,
+        limitations: pageResult.limitations,
+        findings: pageFindings,
+        classificationCounts: pageResult.classificationCounts,
+        severityCounts: countSeverities(pageFindings),
+        artifacts,
+        startedAt: pageResult.startedAt,
+        completedAt: pageResult.completedAt,
+        engineError: pageResult.engineError,
+      };
+
+      pageSummaries.push(pageSummary);
+      pageRecords.push(pageRecord);
+      await input.onPageCompleted?.(pageRecord, pageResult.screenshot, { ...progress });
+
+      // Immediately stop crawl if origin returned HTTP 429 rate limiting on a main page.
+      if (pageResult.page.httpStatus === 429) {
+        terminationReason = 'rate_limited';
+        addLimitation({
+          code: 'RATE_LIMITED_STOP',
+          message:
+            'Stopped crawling remaining pages after target returned HTTP 429 Too Many Requests.',
+        });
+        break;
+      }
+
+      // Extract, normalize, filter, inventory, and deterministically enqueue discovered links.
+      if (extracted) {
+        if (extracted.truncated && !extractionTruncatedNoted) {
+          extractionTruncatedNoted = true;
+          addLimitation({
+            code: 'LINK_EXTRACTION_TRUNCATED',
+            message:
+              'At least one page contained more than 500 links; excess links were skipped to bound memory.',
+          });
+        }
+
+        const sourcePageRedacted = redactSensitiveUrl(finalUrl);
+        const candidatesToEnqueue: { url: string; normalizedUrl: string }[] = [];
+
+        for (const rawLink of extracted.links) {
+          totalDiscoveredLinks += 1;
+          const linkText = safeLinkLabel(rawLink.text);
+          const normalized = normalizeDiscoveredUrl(rawLink.rawHref, extracted.baseUri);
+
+          if (!normalized.ok) {
+            if (normalized.reason === 'fragment_only' || normalized.reason === 'empty') {
+              continue;
+            }
+            recordSkipGroup(
+              skippedLinkGroups,
+              normalized.rawHref,
+              normalized.reason === 'credentials' ? 'sensitive_url' : 'unsupported_scheme',
+              normalized.reason === 'credentials'
+                ? 'Skipped URL containing embedded credentials.'
+                : `Skipped unsupported link scheme or malformed URL (${normalized.reason}).`,
+              sourcePageRedacted,
+              linkText,
+            );
+            continue;
+          }
+
+          const inScope = isWithinCrawlScope(normalized.url, scope);
+          const isRobotsDisallowed = inScope && !robotsPolicy.isAllowed(normalized.url.pathname);
+          const eligibility = evaluateLinkEligibility({
+            link: normalized,
+            scope,
+            hasDownloadAttribute: rawLink.hasDownload,
+            isRobotsDisallowed,
+          });
+
+          if (eligibility.action === 'skip') {
+            const targetMap =
+              eligibility.skipReason === 'out_of_scope' ? outOfScopeGroups : skippedLinkGroups;
+            recordSkipGroup(
+              targetMap,
+              normalized.normalizedUrl,
+              eligibility.skipReason,
+              eligibility.message,
+              sourcePageRedacted,
+              linkText,
+            );
+            continue;
+          }
+
+          // Eligible same-scope link -> add to broken-link inventory (preserving all source pages!).
+          const existingInv = internalLinkInventory.get(normalized.normalizedUrl);
+          if (existingInv) {
+            existingInv.occurrenceCount += 1;
+            addSourceRef(existingInv.sourcePages, sourcePageRedacted, linkText);
+          } else {
+            internalLinkInventory.set(normalized.normalizedUrl, {
+              destinationUrl: normalized.normalizedUrl,
+              normalizedUrl: normalized.normalizedUrl,
+              sourcePages: [{ sourcePageUrl: sourcePageRedacted, linkText }],
+              occurrenceCount: 1,
+            });
+          }
+
+          candidatesToEnqueue.push({
+            url: normalized.normalizedUrl,
+            normalizedUrl: normalized.normalizedUrl,
+          });
+        }
+
+        // Sort deterministically before BFS enqueueing so discovery order never depends on map hashing.
+        candidatesToEnqueue.sort((a, b) => a.normalizedUrl.localeCompare(b.normalizedUrl));
+
+        for (const candidate of candidatesToEnqueue) {
+          if (
+            queuedOrVisited.has(candidate.normalizedUrl) ||
+            redirectAliasToCanonical.has(candidate.normalizedUrl)
+          ) {
+            continue;
+          }
+          if (item.depth + 1 > crawlLimits.maxDepth) {
+            skippedForDepthCount += 1;
+            continue;
+          }
+          if (queuedOrVisited.size >= crawlLimits.maxDiscoveredUrls) {
+            addLimitation({
+              code: 'DISCOVERED_URL_LIMIT_REACHED',
+              message: `Reached maximum discovered URL cap (${crawlLimits.maxDiscoveredUrls}).`,
+            });
+            break;
+          }
+          if (queue.length >= crawlLimits.maxQueueSize) {
+            addLimitation({
+              code: 'QUEUE_SIZE_LIMIT_REACHED',
+              message: `Reached maximum pending queue size (${crawlLimits.maxQueueSize}).`,
+            });
+            break;
+          }
+
+          queuedOrVisited.add(candidate.normalizedUrl);
+          progress.pagesDiscovered += 1;
+          queue.push({
+            url: candidate.url,
+            normalizedUrl: candidate.normalizedUrl,
+            depth: item.depth + 1,
+            sourceUrls: [sourcePageRedacted],
+          });
+        }
+      }
+
+      syncProgressStats();
+    }
+
+    if (terminationReason === 'queue_exhausted' && skippedForDepthCount > 0) {
+      terminationReason = 'depth_limit_reached';
+      addLimitation({
+        code: 'DEPTH_LIMIT_REACHED',
+        message: `Skipped ${skippedForDepthCount} deeper internal link(s) beyond maxDepth=${crawlLimits.maxDepth}.`,
+        count: skippedForDepthCount,
+      });
+    }
+
+    // Broken-link pass (reusing already-crawled page results, zero redundant requests!).
+    const shouldCheckLinks =
+      input.config.checkBrokenLinks &&
+      terminationReason !== 'cancelled' &&
+      terminationReason !== 'rate_limited' &&
+      !input.abortSignal?.aborted &&
+      resources.guardProxy !== null;
+
+    let linkGroups: LinkCheckGroup[] = [];
+    let finalSkippedLinks = Array.from(skippedLinkGroups.values());
+    let finalOutOfScopeLinks = Array.from(outOfScopeGroups.values());
+    let linkSummary = emptyLinkCheckSummary();
+    linkSummary.totalDiscoveredLinks = totalDiscoveredLinks;
+    linkSummary.uniqueInternalDestinations = internalLinkInventory.size;
+    linkSummary.skippedLinksCount = finalSkippedLinks.reduce(
+      (acc, g) => acc + Math.max(1, g.occurrenceCount),
+      0,
+    );
+    linkSummary.outOfScopeLinksCount = finalOutOfScopeLinks.reduce(
+      (acc, g) => acc + Math.max(1, g.occurrenceCount),
+      0,
+    );
+
+    if (shouldCheckLinks && resources.guardProxy) {
+      progress.totalUniqueLinks = internalLinkInventory.size;
+      await input.onProgress?.(
+        { ...progress },
+        `Checking ${internalLinkInventory.size} unique internal link destination(s)`,
+      );
+
+      const linkCheckOutcome = await runBrokenLinkChecks({
+        destinations: Array.from(internalLinkInventory.values()),
+        crawledPages: crawledDestinationMap,
+        skippedLinks: finalSkippedLinks,
+        outOfScopeLinks: finalOutOfScopeLinks,
+        totalDiscoveredLinks,
+        scope,
+        proxy: resources.guardProxy,
+        budget,
+        maxUniqueLinkChecks: crawlLimits.maxUniqueLinkChecks,
+        allowedPorts: effectiveAllowedPorts,
+        maxRedirects: crawlLimits.maxRedirects,
+        requestDelayMs: effectiveDelayMs,
+        lookupFn: input.lookupFn,
+        allowPrivateNetworkForTest: isStrictPublic ? input.allowPrivateNetworkForTest : true,
+        abortSignal: input.abortSignal,
+        onProgress: (checked, total, brokenUnique) => {
+          progress.linksChecked = checked;
+          progress.totalUniqueLinks = total;
+          progress.uniqueBrokenLinksSoFar = brokenUnique;
+        },
+      });
+
+      linkGroups = linkCheckOutcome.groups;
+      finalSkippedLinks = linkCheckOutcome.skippedLinks;
+      finalOutOfScopeLinks = linkCheckOutcome.outOfScopeLinks;
+      linkSummary = linkCheckOutcome.summary;
+
+      if (linkCheckOutcome.rateLimited && terminationReason === 'queue_exhausted') {
+        terminationReason = 'rate_limited';
+        addLimitation({
+          code: 'RATE_LIMITED_LINK_CHECK',
+          message: 'Stopped remaining link checks after destination returned HTTP 429.',
+        });
+      }
+
+      // Compute brokenLinksOnPage counts + emit ONE unique detected_issue per uncrawled confirmed broken link.
+      const brokenBySourcePage = new Map<string, number>();
+      for (const group of linkGroups) {
+        if (group.status !== 'broken') continue;
+        for (const src of group.sourcePages) {
+          brokenBySourcePage.set(
+            src.sourcePageUrl,
+            (brokenBySourcePage.get(src.sourcePageUrl) ?? 0) + 1,
+          );
+        }
+
+        // Only emit a new finding if the broken destination was NOT already inspected as a crawled page (avoid double counting!).
+        if (!group.reusedFromPageInspection) {
+          addUniqueFinding({
+            id: randomUUID(),
+            runId,
+            module: 'crawler',
+            category: 'broken_link',
+            classification: 'detected_issue',
+            severity: 'high',
+            title: `Broken internal link (HTTP ${group.httpStatus ?? '404'})`,
+            description: `${group.message} Referenced from ${group.sourcePages.length} source page(s).`,
+            affectedUrl: group.destinationUrl,
+            evidence: sanitizeEvidenceRecord({
+              httpStatus: group.httpStatus,
+              methodUsed: group.methodUsed,
+              occurrenceCount: group.occurrenceCount,
+              sourcePages: group.sourcePages,
+              redirectChain: group.redirectChain,
+              diagnostic: group.diagnostic,
+            }),
+            groupingReason:
+              group.occurrenceCount > 1
+                ? `Grouped ${group.occurrenceCount} link occurrences pointing to the same broken destination.`
+                : null,
+            relatedEvents: [],
+            isConfirmedSiteDefect: true,
+            timestamp: group.timestamp,
+            screenshotArtifactId: null,
+          });
+        }
+      }
+
+      for (const summary of pageSummaries) {
+        const key = summary.finalUrl ?? summary.requestedUrl;
+        const count =
+          brokenBySourcePage.get(key) ?? brokenBySourcePage.get(summary.requestedUrl) ?? 0;
+        summary.brokenLinksOnPage = count;
+        const record = pageRecords.find((r) => r.pageId === summary.pageId);
+        if (record) record.brokenLinksOnPage = count;
+      }
+    }
+
+    syncProgressStats();
+
+    const classificationCounts = countClassifications(aggregatedFindings);
+    const completedAllDiscovered =
+      terminationReason === 'queue_exhausted' &&
+      pageSummaries.every((p) => p.inspectionCoverage === 'full') &&
+      !budget.hasAnyLimitReached();
+
+    let inspectionCoverage: InspectionCoverage;
+    let coverageSummary: string;
+    if (executionStatus === 'cancelled') {
+      inspectionCoverage = pageSummaries.length > 0 ? 'partial' : 'unusable';
+      coverageSummary = `Crawl was cancelled after inspecting ${progress.pagesInspected} of ${progress.pagesDiscovered} discovered page(s). Partial results were preserved.`;
+    } else if (pageSummaries.length === 0) {
+      inspectionCoverage = 'unusable';
+      coverageSummary = 'No pages could be inspected before the crawl stopped.';
+    } else if (completedAllDiscovered) {
+      inspectionCoverage = 'full';
+      coverageSummary = `Configured checks completed across all ${progress.pagesInspected} eligible discovered page(s)${input.config.checkBrokenLinks ? ` and ${linkSummary.uniqueCheckedDestinations} unique link destination(s)` : ''}. Does not guarantee comprehensive testing of all website functionality.`;
+    } else if (
+      pageSummaries.every(
+        (p) => p.inspectionCoverage === 'blocked' || p.inspectionCoverage === 'unusable',
+      )
+    ) {
+      inspectionCoverage = 'blocked';
+      coverageSummary = `All ${pageSummaries.length} attempted page(s) were blocked, restricted, or unusable.`;
+    } else {
+      inspectionCoverage = 'partial';
+      const reasonLabel = terminationReason.replace(/_/g, ' ');
+      coverageSummary = `Inspected ${progress.pagesInspected} of ${progress.pagesDiscovered} discovered page(s) (${reasonLabel}). Partial coverage — review limitations and page statuses.`;
+    }
+
+    let siteOutcome: SiteOutcome | null;
+    if (executionStatus === 'cancelled') {
+      siteOutcome = pageSummaries.length > 0 ? 'inconclusive' : null;
+    } else if (
+      classificationCounts.detectedIssues > 0 ||
+      linkSummary.uniqueBrokenDestinations > 0
+    ) {
+      siteOutcome = 'issues_found';
+    } else if (classificationCounts.potentialIssues > 0 || inspectionCoverage !== 'full') {
+      siteOutcome = 'inconclusive';
+    } else {
+      siteOutcome = 'passed';
+    }
+
+    const completedAtMs = Date.now();
+    return {
+      runId,
+      executionStatus,
+      siteOutcome,
+      inspectionCoverage,
+      coverageSummary,
+      terminationReason,
+      startedAt,
+      completedAt: new Date(completedAtMs).toISOString(),
+      totalDurationMs: completedAtMs - startedAtMs,
+      crawlConfig: input.config,
+      crawlLimits,
+      crawlProgress: progress,
+      pageSummaries,
+      pageRecords,
+      linksPayload: {
+        runId,
+        summary: linkSummary,
+        groups: linkGroups,
+        skippedLinks: finalSkippedLinks,
+        outOfScopeLinks: finalOutOfScopeLinks,
+      },
+      findings: aggregatedFindings,
+      classificationCounts,
+      limitations: Array.from(limitationsMap.values()),
+      engineError,
+    };
+  } catch (error: unknown) {
+    const completedAtMs = Date.now();
+    const message = sanitizeEvidenceText(error instanceof Error ? error.message : String(error));
+    executionStatus = input.abortSignal?.aborted ? 'cancelled' : 'engine_error';
+    terminationReason = input.abortSignal?.aborted ? 'cancelled' : 'engine_error';
+    engineError =
+      executionStatus === 'engine_error'
+        ? {
+            code: 'CRAWLER_ENGINE_ERROR',
+            message: message.slice(0, 1000),
+            timestamp: new Date(completedAtMs).toISOString(),
+          }
+        : null;
+    syncProgressStats();
+
+    return {
+      runId,
+      executionStatus,
+      siteOutcome: pageSummaries.length > 0 ? 'inconclusive' : null,
+      inspectionCoverage: pageSummaries.length > 0 ? 'partial' : 'unusable',
+      coverageSummary:
+        executionStatus === 'cancelled'
+          ? 'Crawl was cancelled before completion. Available partial results were preserved.'
+          : 'Crawler engine stopped due to an internal error. Available partial results were preserved.',
+      terminationReason,
+      startedAt,
+      completedAt: new Date(completedAtMs).toISOString(),
+      totalDurationMs: completedAtMs - startedAtMs,
+      crawlConfig: input.config,
+      crawlLimits,
+      crawlProgress: progress,
+      pageSummaries,
+      pageRecords,
+      linksPayload: {
+        runId,
+        summary: emptyLinkCheckSummary(),
+        groups: [],
+        skippedLinks: Array.from(skippedLinkGroups.values()),
+        outOfScopeLinks: Array.from(outOfScopeGroups.values()),
+      },
+      findings: aggregatedFindings,
+      classificationCounts: countClassifications(aggregatedFindings),
+      limitations: Array.from(limitationsMap.values()),
+      engineError,
+    };
+  } finally {
+    if (resources.browser) {
+      const b = resources.browser;
+      await b.close().catch(() => undefined);
+    }
+    if (resources.guardProxy) {
+      const p = resources.guardProxy;
+      await p.close().catch(() => undefined);
+    }
+  }
+}

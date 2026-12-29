@@ -69,7 +69,7 @@ test.describe('SiteLens QA Dashboard E2E', () => {
 
     // 3. Verify Website URL mode blocks unsafe localhost targets and requires checkbox
     await page.getByRole('tab', { name: /Website URL/i }).click();
-    await expect(page.getByText('Website Scan Mode')).toBeVisible();
+    await expect(page.getByText('Single-Page Website Scan')).toBeVisible();
     const urlInput = page.getByLabel(/Website URL/i);
     await urlInput.fill('http://127.0.0.1:4174/healthy');
     await expect(
@@ -81,7 +81,32 @@ test.describe('SiteLens QA Dashboard E2E', () => {
     await page.getByRole('tab', { name: /Demo Fixtures/i }).click();
     await expect(page.getByText('Healthy Storefront Demo')).toBeVisible();
 
-    // 4. Check Run History and reload persistence (including Type column)
+    // 4. Execute a full multi-page controlled fixture crawl in Site Crawl mode
+    await page.getByRole('tab', { name: /Site Crawl/i }).click();
+    await expect(page.getByText('Website-Wide Scan')).toBeVisible();
+    await page.getByLabel(/Scan Preset/i).selectOption('standard');
+    await page.getByRole('button', { name: /Run Scan/i }).click();
+
+    await expect(page.getByText('Completed to Depth Limit')).toBeVisible({ timeout: 30_000 });
+    await expect(
+      page.getByRole('tab', { name: /Broken Links & Inventory \(3 broken\)/i }),
+    ).toBeVisible();
+
+    // Open individual crawled page modal and verify screenshot loaded
+    await page
+      .getByRole('button', { name: /Inspect Page/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole('dialog', { name: /Individual crawled page inspection/i }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: /Close page inspection/i }).click();
+
+    // Inspect Broken Links grouped tab
+    await page.getByRole('tab', { name: /Broken Links & Inventory/i }).click();
+    await expect(page.getByText(/\/multipage\/missing-404/)).toBeVisible();
+
+    // 5. Check Run History and reload persistence (Demo + Site Crawl · Demo badges)
     await page.getByRole('button', { name: /Run History/i }).click();
     await expect(page.getByRole('heading', { name: 'Run History' })).toBeVisible();
     await expect(
@@ -90,15 +115,15 @@ test.describe('SiteLens QA Dashboard E2E', () => {
     await expect(
       page.getByRole('cell', { name: /Faulty Diagnostics Demo/i }).first(),
     ).toBeVisible();
-    await expect(page.getByText('Demo', { exact: true }).first()).toBeVisible();
+    await expect(
+      page.getByRole('cell', { name: /Multi-Page Diagnostics Site/i }).first(),
+    ).toBeVisible();
+    await expect(page.getByText('Site Crawl · Demo', { exact: true }).first()).toBeVisible();
 
     await page.reload();
     await page.getByRole('button', { name: /Run History/i }).click();
     await expect(
-      page.getByRole('cell', { name: /Healthy Storefront Demo/i }).first(),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('cell', { name: /Faulty Diagnostics Demo/i }).first(),
+      page.getByRole('cell', { name: /Multi-Page Diagnostics Site/i }).first(),
     ).toBeVisible();
 
     expect(dashboardConsoleErrors).toEqual([]);

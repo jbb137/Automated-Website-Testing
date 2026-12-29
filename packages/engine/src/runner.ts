@@ -32,6 +32,7 @@ import {
   buildHardenedChromiumArgs,
   type BrowserGuardState,
 } from './security/browser-guard.js';
+import type { CrawlBudget } from './security/crawl-budget.js';
 import { startGuardProxy, type GuardProxyHandle } from './security/guard-proxy.js';
 import { validateExternalUrlWithDns, type DnsLookupFn } from './security/ip-check.js';
 
@@ -143,83 +144,45 @@ function resolveScanLimits(input: EngineRunInput, isStrictPublic: boolean): Scan
   };
 }
 
-export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunResult> {
-  const runId = input.runId ?? randomUUID();
-  const urlPolicy: UrlPolicyMode = input.urlPolicy ?? 'allow_demo_origin';
-  const isStrictPublic = urlPolicy === 'strict_public';
+export interface SharedBrowserInspectionInput {
+  runId: string;
+  targetUrl: string;
+  urlPolicy: UrlPolicyMode;
+  browser: Browser;
+  guardProxy: GuardProxyHandle | null;
+  budget?: CrawlBudget;
+  scopePredicate?: (candidateUrl: URL) => boolean;
+  viewport?: { width: number; height: number };
+  limits: ScanLimitsSnapshot;
+  screenshotTimeoutMs: number;
+  captureScreenshotEnabled?: boolean;
+  captureScreenshot?: ScreenshotCaptureFn;
+  modules?: CheckModule[];
+  lookupFn?: DnsLookupFn;
+  allowPrivateNetworkForTest?: boolean;
+  abortSignal?: AbortSignal;
+  onStep?: (step: string) => void;
+  /** Optional hook executed on the live rendered page right before context teardown (used by crawler to extract links). */
+  afterRender?: (page: Page) => Promise<void>;
+}
+
+export async function inspectPageInBrowser(
+  input: SharedBrowserInspectionInput,
+): Promise<EngineRunResult> {
+  const isStrictPublic = input.urlPolicy === 'strict_public';
   const viewport = input.viewport ?? DEFAULT_VIEWPORT;
-  const screenshotTimeoutMs = input.screenshotTimeoutMs ?? DEFAULT_SCREENSHOT_TIMEOUT_MS;
-  const limits = resolveScanLimits(input, isStrictPublic);
+  const limits = input.limits;
   const startedAtMs = Date.now();
   const startedAt = new Date(startedAtMs).toISOString();
-
-  const context = createRunContext(runId, input.targetUrl);
+  const context = createRunContext(input.runId, input.targetUrl);
   const modules = input.modules ?? createDefaultCheckModules();
 
-  // Pre-flight check before launching Chromium when scanning external public URLs.
-  if (isStrictPublic) {
-    const preflight = await validateExternalUrlWithDns(input.targetUrl, {
-      allowedPorts: limits.allowedPorts,
-      lookupFn: input.lookupFn,
-      allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
-    });
-    if (!preflight.ok) {
-      context.addPolicyBlockEvent({
-        reasonCode: preflight.code,
-        message: preflight.reason,
-        sourceUrl: input.targetUrl,
-        affectedUrl: input.targetUrl,
-        layer: 'browser_guard',
-        severity: preflight.code.startsWith('DNS_') ? 'medium' : 'high',
-        timestamp: new Date().toISOString(),
-        isTopLevel: true,
-      });
-      const correlated = correlateAndClassifyRun({
-        findings: context.findings,
-        policyEvents: context.policyEvents,
-        renderSignals: null,
-        httpStatus: null,
-        navigationSucceeded: false,
-        hasScreenshot: false,
-        topLevelPolicyBlocked: true,
-        requestLimitReached: false,
-        byteLimitReached: false,
-        restrictedOrRateLimited: false,
-        isStrictPublic: true,
-      });
-      const completedAtMs = Date.now();
-      return {
-        runId,
-        executionStatus: 'completed',
-        siteOutcome: correlated.siteOutcome,
-        inspectionCoverage: correlated.inspectionCoverage,
-        coverageSummary: correlated.coverageSummary,
-        renderSignals: null,
-        startedAt,
-        completedAt: new Date(completedAtMs).toISOString(),
-        totalDurationMs: completedAtMs - startedAtMs,
-        page: emptyPageSummary(input.targetUrl),
-        redirectChain: [],
-        scanLimits: limits,
-        limitations: [...context.limitations, ...correlated.additionalLimitations],
-        findings: correlated.findings,
-        classificationCounts: correlated.classificationCounts,
-        screenshot: null,
-        engineError: null,
-      };
-    }
-  }
-
   const resources: {
-    guardProxy: GuardProxyHandle | null;
-    browser: Browser | null;
     browserContext: BrowserContext | null;
     page: Page | null;
     browserGuardState: BrowserGuardState | null;
     screenshot: CapturedScreenshot | null;
   } = {
-    guardProxy: null,
-    browser: null,
     browserContext: null,
     page: null,
     browserGuardState: null,
@@ -231,48 +194,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
   let abortListener: (() => void) | null = null;
 
   const execute = async (): Promise<void> => {
-    if (isStrictPublic) {
-      input.onStep?.('Starting isolated outbound guard proxy');
-      resources.guardProxy = await startGuardProxy({
-        allowedPorts: limits.allowedPorts,
-        allowedMethods: limits.allowedMethods,
-        maxRequests: limits.maxRequests,
-        maxTransferBytes: limits.maxTransferBytes,
-        lookupFn: input.lookupFn,
-        allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
-        onPolicyBlock: (event) => {
-          context.addPolicyBlockEvent(event);
-          if (event.reasonCode === 'TRANSFER_LIMIT_EXCEEDED') {
-            context.addLimitation({
-              code: 'TRANSFER_LIMIT_REACHED',
-              message: event.message,
-            });
-          } else if (event.reasonCode === 'REQUEST_LIMIT_EXCEEDED') {
-            context.addLimitation({
-              code: 'REQUEST_LIMIT_REACHED',
-              message: event.message,
-            });
-          }
-        },
-      });
-    }
-
-    input.onStep?.('Launching isolated Chromium browser');
-    resources.browser = await (input.launchBrowser
-      ? input.launchBrowser()
-      : resources.guardProxy
-        ? chromium.launch({
-            headless: true,
-            args: buildHardenedChromiumArgs(),
-            proxy: {
-              server: resources.guardProxy.serverUrl,
-              username: resources.guardProxy.username,
-              password: resources.guardProxy.password,
-            },
-          })
-        : chromium.launch({ headless: true }));
-
-    resources.browserContext = await resources.browser.newContext({
+    resources.browserContext = await input.browser.newContext({
       viewport,
       ignoreHTTPSErrors: false,
       serviceWorkers: isStrictPublic ? 'block' : 'allow',
@@ -287,16 +209,19 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
         page: resources.page,
         initialUrl: input.targetUrl,
         limits,
+        budget: input.budget,
+        scopePredicate: input.scopePredicate,
         lookupFn: input.lookupFn,
         allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
         onPolicyBlock: (event) => context.addPolicyBlockEvent(event),
         onRedirectHop: (hop) => context.addRedirectHop(hop),
+        onRedirectHandoff: (abortedUrl) => context.markRedirectHandoffUrl(abortedUrl),
         onLimitation: (limitation) => context.addLimitation(limitation),
       });
       context.addLimitation({
         code: 'OBSERVATIONAL_ONLY',
         message:
-          'Single-page observational inspection only: no login, form submission, crawling, broken-link traversal, or state-changing requests. Service workers, downloads, popups, and WebSockets are blocked.',
+          'Observational inspection only: no login, form submission, or state-changing requests. Service workers, downloads, popups, and WebSockets are blocked.',
       });
     }
 
@@ -307,7 +232,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
 
     input.onStep?.(
       isStrictPublic
-        ? 'Navigating to authorized website URL'
+        ? `Navigating to ${redactSensitiveUrl(input.targetUrl)}`
         : 'Navigating to target demonstration page',
     );
     const loadOutcome = await runPageLoadCheck(
@@ -315,6 +240,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       context,
       input.targetUrl,
       limits.navigationTimeoutMs,
+      resources.browserGuardState,
     );
     pageSummary = loadOutcome.summary;
 
@@ -334,31 +260,41 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       checkModule.finalize(context);
     }
 
-    input.onStep?.('Capturing viewport screenshot evidence');
-    resources.screenshot = await captureScreenshotEvidence(resources.page, context, {
-      width: viewport.width,
-      height: viewport.height,
-      timeoutMs: screenshotTimeoutMs,
-      captureFn: input.captureScreenshot,
-    });
+    if (input.captureScreenshotEnabled !== false) {
+      input.onStep?.('Capturing viewport screenshot evidence');
+      resources.screenshot = await captureScreenshotEvidence(resources.page, context, {
+        width: viewport.width,
+        height: viewport.height,
+        timeoutMs: input.screenshotTimeoutMs,
+        captureFn: input.captureScreenshot,
+      });
 
-    if (resources.screenshot) {
-      context.attachScreenshotToFindings(resources.screenshot.id);
+      if (resources.screenshot) {
+        context.attachScreenshotToFindings(resources.screenshot.id);
+      }
     }
 
     renderSignals = await collectRenderSignals(
       resources.page,
       resources.screenshot?.buffer ?? null,
     );
+
+    if (input.afterRender && pageSummary.navigationSucceeded) {
+      await input.afterRender(resources.page);
+    }
   };
 
   try {
     const racePromises: Promise<unknown>[] = [execute()];
 
+    const effectiveTimeoutMs = input.budget
+      ? Math.max(500, Math.min(limits.runTimeoutMs, input.budget.remainingMs()))
+      : limits.runTimeoutMs;
+
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       timeoutHandle = setTimeout(() => {
-        reject(new RunTimeoutError(limits.runTimeoutMs));
-      }, limits.runTimeoutMs);
+        reject(new RunTimeoutError(effectiveTimeoutMs));
+      }, effectiveTimeoutMs);
     });
     racePromises.push(timeoutPromise);
 
@@ -378,21 +314,26 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
     await Promise.race(racePromises);
 
     const completedAtMs = Date.now();
-    const proxyStats = resources.guardProxy?.getStats();
+    const proxyStats = input.guardProxy?.getStats();
+    const budgetStats = input.budget?.getStats();
     const correlated = correlateAndClassifyRun({
       findings: context.findings,
       policyEvents: context.policyEvents,
       renderSignals,
       httpStatus: pageSummary.httpStatus,
       navigationSucceeded: pageSummary.navigationSucceeded,
-      hasScreenshot: resources.screenshot !== null,
+      hasScreenshot:
+        input.captureScreenshotEnabled === false ? true : resources.screenshot !== null,
       topLevelPolicyBlocked: Boolean(resources.browserGuardState?.hasTopLevelPolicyBlock()),
       requestLimitReached:
         Boolean(proxyStats?.requestLimitReached) ||
+        Boolean(budgetStats?.requestLimitReached) ||
         Boolean(resources.browserGuardState?.hasRequestLimitReached()),
-      byteLimitReached: Boolean(proxyStats?.byteLimitReached),
+      byteLimitReached:
+        Boolean(proxyStats?.byteLimitReached) || Boolean(budgetStats?.byteLimitReached),
       restrictedOrRateLimited: context.hasRestrictedOrRateLimited(),
       isStrictPublic,
+      initialUrl: pageSummary.finalUrl ?? input.targetUrl,
     });
 
     if (resources.screenshot) {
@@ -409,7 +350,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
     }
 
     return {
-      runId,
+      runId: input.runId,
       executionStatus: 'completed',
       siteOutcome: correlated.siteOutcome,
       inspectionCoverage: correlated.inspectionCoverage,
@@ -450,8 +391,8 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
     }));
 
     return {
-      runId,
-      executionStatus: 'engine_error',
+      runId: input.runId,
+      executionStatus: code === 'RUN_CANCELLED' ? 'cancelled' : 'engine_error',
       siteOutcome: null,
       inspectionCoverage: 'unusable',
       coverageSummary:
@@ -492,6 +433,154 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       const ctx = resources.browserContext;
       await safeClose('context', () => ctx.close());
     }
+  }
+}
+
+export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunResult> {
+  const runId = input.runId ?? randomUUID();
+  const urlPolicy: UrlPolicyMode = input.urlPolicy ?? 'allow_demo_origin';
+  const isStrictPublic = urlPolicy === 'strict_public';
+  const viewport = input.viewport ?? DEFAULT_VIEWPORT;
+  const screenshotTimeoutMs = input.screenshotTimeoutMs ?? DEFAULT_SCREENSHOT_TIMEOUT_MS;
+  const limits = resolveScanLimits(input, isStrictPublic);
+  const startedAtMs = Date.now();
+  const startedAt = new Date(startedAtMs).toISOString();
+
+  // Pre-flight check before launching Chromium when scanning external public URLs.
+  if (isStrictPublic) {
+    const preflight = await validateExternalUrlWithDns(input.targetUrl, {
+      allowedPorts: limits.allowedPorts,
+      lookupFn: input.lookupFn,
+      allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
+    });
+    if (!preflight.ok) {
+      const context = createRunContext(runId, input.targetUrl);
+      context.addPolicyBlockEvent({
+        reasonCode: preflight.code,
+        message: preflight.reason,
+        sourceUrl: input.targetUrl,
+        affectedUrl: input.targetUrl,
+        layer: 'browser_guard',
+        severity: preflight.code.startsWith('DNS_') ? 'medium' : 'high',
+        timestamp: new Date().toISOString(),
+        isTopLevel: true,
+      });
+      const correlated = correlateAndClassifyRun({
+        findings: context.findings,
+        policyEvents: context.policyEvents,
+        renderSignals: null,
+        httpStatus: null,
+        navigationSucceeded: false,
+        hasScreenshot: false,
+        topLevelPolicyBlocked: true,
+        requestLimitReached: false,
+        byteLimitReached: false,
+        restrictedOrRateLimited: false,
+        isStrictPublic: true,
+        initialUrl: input.targetUrl,
+      });
+      const completedAtMs = Date.now();
+      return {
+        runId,
+        executionStatus: 'completed',
+        siteOutcome: correlated.siteOutcome,
+        inspectionCoverage: correlated.inspectionCoverage,
+        coverageSummary: correlated.coverageSummary,
+        renderSignals: null,
+        startedAt,
+        completedAt: new Date(completedAtMs).toISOString(),
+        totalDurationMs: completedAtMs - startedAtMs,
+        page: emptyPageSummary(input.targetUrl),
+        redirectChain: [],
+        scanLimits: limits,
+        limitations: [...context.limitations, ...correlated.additionalLimitations],
+        findings: correlated.findings,
+        classificationCounts: correlated.classificationCounts,
+        screenshot: null,
+        engineError: null,
+      };
+    }
+  }
+
+  const resources: {
+    guardProxy: GuardProxyHandle | null;
+    browser: Browser | null;
+  } = {
+    guardProxy: null,
+    browser: null,
+  };
+
+  try {
+    if (isStrictPublic) {
+      input.onStep?.('Starting isolated outbound guard proxy');
+      resources.guardProxy = await startGuardProxy({
+        allowedPorts: limits.allowedPorts,
+        allowedMethods: limits.allowedMethods,
+        maxRequests: limits.maxRequests,
+        maxTransferBytes: limits.maxTransferBytes,
+        lookupFn: input.lookupFn,
+        allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
+      });
+    }
+
+    input.onStep?.('Launching isolated Chromium browser');
+    resources.browser = await (input.launchBrowser
+      ? input.launchBrowser()
+      : resources.guardProxy
+        ? chromium.launch({
+            headless: true,
+            args: buildHardenedChromiumArgs(),
+            proxy: {
+              server: resources.guardProxy.serverUrl,
+              username: resources.guardProxy.username,
+              password: resources.guardProxy.password,
+            },
+          })
+        : chromium.launch({ headless: true }));
+
+    return await inspectPageInBrowser({
+      runId,
+      targetUrl: input.targetUrl,
+      urlPolicy,
+      browser: resources.browser,
+      guardProxy: resources.guardProxy,
+      viewport,
+      limits,
+      screenshotTimeoutMs,
+      captureScreenshot: input.captureScreenshot,
+      modules: input.modules,
+      lookupFn: input.lookupFn,
+      allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
+      abortSignal: input.abortSignal,
+      onStep: input.onStep,
+    });
+  } catch (error: unknown) {
+    const completedAtMs = Date.now();
+    const message = sanitizeEvidenceText(error instanceof Error ? error.message : String(error));
+    return {
+      runId,
+      executionStatus: 'engine_error',
+      siteOutcome: null,
+      inspectionCoverage: 'unusable',
+      coverageSummary: 'Testing engine stopped due to an internal error.',
+      renderSignals: null,
+      startedAt,
+      completedAt: new Date(completedAtMs).toISOString(),
+      totalDurationMs: completedAtMs - startedAtMs,
+      page: emptyPageSummary(input.targetUrl),
+      redirectChain: [],
+      scanLimits: limits,
+      limitations: [],
+      findings: [],
+      classificationCounts: countClassifications([]),
+      screenshot: null,
+      engineError: {
+        code: 'ENGINE_EXECUTION_ERROR',
+        message: message.slice(0, 1000),
+        timestamp: new Date(completedAtMs).toISOString(),
+      },
+    };
+  } finally {
     if (resources.browser) {
       const b = resources.browser;
       await safeClose('browser', () => b.close());

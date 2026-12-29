@@ -1,17 +1,27 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_EXTERNAL_SCAN_LIMITS, DEMO_TARGETS, type RunRecord } from '@sitelens/shared';
+import {
+  DEFAULT_EXTERNAL_SCAN_LIMITS,
+  DEMO_TARGETS,
+  emptyCrawlProgress,
+  emptyLinkCheckSummary,
+  resolveCrawlLimitsSnapshot,
+  type CrawlLinksPayload,
+  type CrawlPageRecord,
+  type RunRecord,
+} from '@sitelens/shared';
 import { App } from './App.js';
 
 const HEALTH_OK = {
   status: 'ok',
   service: 'sitelens-api',
-  version: '0.2.1-phase2a1',
+  version: '0.2.2-phase2b',
   timestamp: '2026-12-29T16:30:00.000Z',
   demoSiteOrigin: 'http://127.0.0.1:4174',
   demoSiteAvailable: true,
   externalScanEnabled: true,
+  siteCrawlEnabled: true,
   externalScanLimits: {
     ...DEFAULT_EXTERNAL_SCAN_LIMITS,
     allowedMethods: [...DEFAULT_EXTERNAL_SCAN_LIMITS.allowedMethods],
@@ -22,8 +32,10 @@ const HEALTH_OK = {
 
 const FAULTY_RUN: RunRecord = {
   id: '550e8400-e29b-41d4-a716-446655440001',
+  scanKind: 'single_page',
   sourceType: 'demo_fixture',
   targetId: 'faulty-demo',
+  crawlFixtureId: null,
   targetName: 'Faulty Diagnostics Demo',
   targetUrl: 'http://127.0.0.1:4174/faulty',
   isControlledFixture: true,
@@ -32,7 +44,8 @@ const FAULTY_RUN: RunRecord = {
   siteOutcome: 'issues_found',
   inspectionCoverage: 'full',
   coverageSummary:
-    'All executed demonstration checks completed with rendered content and screenshot evidence.',
+    'Configured demonstration checks completed with rendered content and screenshot evidence.',
+  terminationReason: 'queue_exhausted',
   renderSignals: {
     textLength: 300,
     visibleElementCount: 15,
@@ -57,6 +70,11 @@ const FAULTY_RUN: RunRecord = {
   },
   redirectChain: [],
   scanLimits: HEALTH_OK.externalScanLimits,
+  crawlConfig: null,
+  crawlLimits: null,
+  crawlProgress: null,
+  crawlPages: [],
+  linkSummary: null,
   limitations: [],
   findings: [
     {
@@ -230,7 +248,7 @@ describe('SiteLens QA Dashboard (App)', () => {
     await user.click(screen.getByRole('button', { name: /Run Scan/i }));
 
     expect(await screen.findByText('Issues Found')).toBeInTheDocument();
-    expect(screen.getByText('Full Coverage')).toBeInTheDocument();
+    expect(screen.getByText('Configured Checks Completed')).toBeInTheDocument();
     expect(screen.getByText('Detected Website Issues')).toBeInTheDocument();
     expect(screen.getByText('Browser console error logged')).toBeInTheDocument();
     expect(screen.getByText('HTTP 404 error on image resource')).toBeInTheDocument();
@@ -347,5 +365,165 @@ describe('SiteLens QA Dashboard (App)', () => {
       expect(screen.getByText(/Backend API offline/i)).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: /Run Scan/i })).toBeDisabled();
+  });
+
+  it('supports Site Crawl mode: launches fixture crawl, shows pages & grouped broken links, and opens individual page inspection', async () => {
+    const user = userEvent.setup();
+    const crawlConfig = {
+      preset: 'quick' as const,
+      maxPages: 10,
+      maxDepth: 2,
+      checkBrokenLinks: true,
+      captureScreenshots: false,
+    };
+    const crawlPageId = '550e8400-e29b-41d4-a716-446655440201';
+    const crawlRunId = '550e8400-e29b-41d4-a716-446655440200';
+    const crawlRun: RunRecord = {
+      ...FAULTY_RUN,
+      id: crawlRunId,
+      scanKind: 'site_crawl',
+      targetId: null,
+      crawlFixtureId: 'multipage-demo',
+      targetName: 'Multi-Page Diagnostics Site (Controlled Fixture)',
+      targetUrl: 'http://127.0.0.1:4174/multipage/',
+      terminationReason: 'depth_limit_reached',
+      inspectionCoverage: 'partial',
+      coverageSummary: 'Inspected 3 of 3 discovered page(s) (depth limit reached).',
+      crawlConfig,
+      crawlLimits: resolveCrawlLimitsSnapshot(crawlConfig, { isDemoFixture: true }),
+      crawlProgress: {
+        ...emptyCrawlProgress(),
+        pagesDiscovered: 3,
+        pagesAttempted: 3,
+        pagesInspected: 3,
+        linksChecked: 4,
+        totalUniqueLinks: 4,
+        uniqueBrokenLinksSoFar: 1,
+      },
+      crawlPages: [
+        {
+          pageId: crawlPageId,
+          requestedUrl: 'http://127.0.0.1:4174/multipage/about',
+          finalUrl: 'http://127.0.0.1:4174/multipage/about',
+          depth: 1,
+          sourceUrls: ['http://127.0.0.1:4174/multipage/'],
+          pageTitle: 'About Northwind Sandbox',
+          httpStatus: 200,
+          executionStatus: 'completed',
+          siteOutcome: 'passed',
+          inspectionCoverage: 'full',
+          detectedIssues: 0,
+          potentialIssues: 0,
+          scanLimitations: 0,
+          informational: 0,
+          brokenLinksOnPage: 1,
+          loadDurationMs: 50,
+          totalDurationMs: 180,
+          redirectCount: 0,
+          hasScreenshot: false,
+          screenshotArtifactId: null,
+          errorMessage: null,
+        },
+      ],
+      linkSummary: {
+        ...emptyLinkCheckSummary(),
+        uniqueCheckedDestinations: 4,
+        uniqueBrokenDestinations: 1,
+        brokenLinkOccurrences: 2,
+      },
+      artifacts: [],
+    };
+    const crawlPageDetail: CrawlPageRecord = {
+      ...crawlRun.crawlPages[0]!,
+      runId: crawlRunId,
+      baseUri: 'http://127.0.0.1:4174/multipage/about',
+      discoveredLinkCount: 3,
+      coverageSummary: 'Configured demonstration checks completed.',
+      renderSignals: null,
+      redirectChain: [],
+      limitations: [],
+      findings: [],
+      classificationCounts: {
+        detectedIssues: 0,
+        potentialIssues: 0,
+        scanLimitations: 0,
+        informational: 0,
+      },
+      severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+      artifacts: [],
+      startedAt: '2026-12-29T16:10:00.000Z',
+      completedAt: '2026-12-29T16:10:00.180Z',
+      engineError: null,
+    };
+    const linksPayload: CrawlLinksPayload = {
+      runId: crawlRunId,
+      summary: crawlRun.linkSummary!,
+      groups: [
+        {
+          destinationUrl: 'http://127.0.0.1:4174/multipage/missing-404',
+          status: 'broken',
+          skipReason: null,
+          httpStatus: 404,
+          methodUsed: 'page_inspection',
+          reusedFromPageInspection: true,
+          redirectChain: [],
+          sourcePages: [
+            { sourcePageUrl: 'http://127.0.0.1:4174/multipage/about', linkText: 'Broken Handbook' },
+            {
+              sourcePageUrl: 'http://127.0.0.1:4174/multipage/faulty-page',
+              linkText: 'Missing Copy',
+            },
+          ],
+          occurrenceCount: 2,
+          message: 'Confirmed broken link (HTTP 404).',
+          timestamp: '2026-12-29T16:10:01.000Z',
+          diagnostic: {},
+        },
+      ],
+      skippedLinks: [],
+      outOfScopeLinks: [],
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/health') return mockJsonResponse(HEALTH_OK);
+      if (url === '/api/targets') return mockJsonResponse({ targets: DEMO_TARGETS });
+      if (url === '/api/runs' && (!init?.method || init.method === 'GET')) {
+        return mockJsonResponse({ runs: [] });
+      }
+      if (url === '/api/runs' && init?.method === 'POST') {
+        return mockJsonResponse(crawlRun, 202);
+      }
+      if (url === `/api/runs/${crawlRunId}/pages/${crawlPageId}`) {
+        return mockJsonResponse(crawlPageDetail);
+      }
+      if (url.startsWith(`/api/runs/${crawlRunId}/links`)) {
+        return mockJsonResponse(linksPayload);
+      }
+      return mockJsonResponse({ error: { code: 'NOT_FOUND', message: 'not found' } }, 404);
+    });
+
+    render(<App />);
+    await screen.findByText('Ready to run your first scan');
+    await user.click(screen.getByRole('tab', { name: /Site Crawl/i }));
+    await user.click(screen.getByRole('button', { name: /Run Scan/i }));
+
+    expect(await screen.findByText('About Northwind Sandbox')).toBeInTheDocument();
+    expect(screen.getByText(/Completed to Depth Limit/i)).toBeInTheDocument();
+
+    // Open individual crawled page modal
+    await user.click(screen.getByRole('button', { name: /Inspect Page/i }));
+    expect(
+      await screen.findByRole('dialog', { name: /Individual crawled page inspection/i }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Close page inspection/i }));
+
+    // Inspect Broken Links & Inventory grouped by unique destination
+    await user.click(screen.getByRole('tab', { name: /Broken Links & Inventory/i }));
+    expect(
+      await screen.findByText('http://127.0.0.1:4174/multipage/missing-404'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /missing-404/i }));
+    expect(screen.getByText(/Source Pages \(2\)/i)).toBeInTheDocument();
   });
 });

@@ -3,8 +3,11 @@ import type {
   FindingClassification,
   FindingSeverity,
   InspectionCoverage,
+  LinkSkipReason,
+  LinkStatus,
   RunRecord,
   RunSummary,
+  TerminationReason,
 } from '@sitelens/shared';
 
 export function formatDuration(ms: number | null): string {
@@ -65,6 +68,93 @@ export function categoryLabel(category: FindingCategory): string {
       return 'Rate Limited';
     case 'policy_blocked':
       return 'Policy Blocked';
+    case 'broken_link':
+      return 'Broken Link';
+  }
+}
+
+export function terminationReasonLabel(reason: TerminationReason | null | undefined): string {
+  switch (reason) {
+    case 'queue_exhausted':
+      return 'Full Discovery Queue Completed';
+    case 'page_limit_reached':
+      return 'Stopped: Page Limit Reached';
+    case 'depth_limit_reached':
+      return 'Completed to Depth Limit';
+    case 'request_limit_reached':
+      return 'Stopped: Request Limit Reached';
+    case 'byte_limit_reached':
+      return 'Stopped: Byte Transfer Limit Reached';
+    case 'time_limit_reached':
+      return 'Stopped: Time Limit Reached';
+    case 'rate_limited':
+      return 'Stopped: Rate Limited (HTTP 429)';
+    case 'cancelled':
+      return 'Cancelled by User';
+    case 'interrupted':
+      return 'Interrupted (Server Restart)';
+    case 'engine_error':
+      return 'Stopped: Engine Error';
+    default:
+      return 'Completed';
+  }
+}
+
+export function linkStatusMeta(status: LinkStatus): { label: string; className: string } {
+  switch (status) {
+    case 'reachable':
+      return { label: 'Reachable', className: 'bg-emerald-50 text-emerald-800 ring-emerald-200' };
+    case 'broken':
+      return { label: 'Broken', className: 'bg-rose-50 text-rose-800 ring-rose-200' };
+    case 'redirected':
+      return { label: 'Redirected', className: 'bg-teal-50 text-teal-800 ring-teal-200' };
+    case 'redirect_error':
+      return { label: 'Redirect Error', className: 'bg-orange-50 text-orange-800 ring-orange-200' };
+    case 'server_error':
+      return { label: 'Server Error', className: 'bg-rose-50 text-rose-800 ring-rose-200' };
+    case 'access_restricted':
+      return { label: 'Restricted', className: 'bg-sky-50 text-sky-800 ring-sky-200' };
+    case 'rate_limited':
+      return { label: 'Rate Limited', className: 'bg-amber-50 text-amber-800 ring-amber-200' };
+    case 'network_failure':
+      return { label: 'Network Error', className: 'bg-orange-50 text-orange-800 ring-orange-200' };
+    case 'inconclusive':
+      return { label: 'Inconclusive', className: 'bg-amber-50 text-amber-800 ring-amber-200' };
+    case 'skipped':
+      return { label: 'Skipped', className: 'bg-slate-100 text-slate-600 ring-slate-200' };
+  }
+}
+
+export function linkSkipReasonLabel(reason: LinkSkipReason | null | undefined): string {
+  switch (reason) {
+    case 'out_of_scope':
+      return 'Out of scope';
+    case 'unsupported_scheme':
+      return 'Unsupported scheme';
+    case 'download_attribute':
+      return 'Download attribute';
+    case 'non_html_extension':
+      return 'Non-HTML file';
+    case 'query_string_skipped':
+      return 'Query string excluded';
+    case 'excluded_auth_or_action':
+      return 'Auth / state-changing path';
+    case 'sensitive_url':
+      return 'Sensitive URL/token';
+    case 'robots_disallowed':
+      return 'Disallowed by robots.txt';
+    case 'depth_limit_exceeded':
+      return 'Depth limit';
+    case 'page_limit_exceeded':
+      return 'Page limit';
+    case 'link_check_limit_exceeded':
+      return 'Link-check cap';
+    case 'duplicate_alias':
+      return 'Redirect alias';
+    case 'extraction_cap_reached':
+      return 'Extraction cap';
+    default:
+      return 'Skipped';
   }
 }
 
@@ -96,7 +186,7 @@ export function coverageMeta(coverage: InspectionCoverage): {
   switch (coverage) {
     case 'full':
       return {
-        label: 'Full Coverage',
+        label: 'Configured Checks Completed',
         className: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
       };
     case 'partial':
@@ -136,6 +226,12 @@ export function outcomeBadge(
   }
   if (run.executionStatus === 'running') {
     return { label: 'Running', className: 'bg-teal-50 text-teal-800 ring-teal-200' };
+  }
+  if (run.executionStatus === 'cancelled') {
+    return { label: 'Cancelled', className: 'bg-slate-100 text-slate-800 ring-slate-300' };
+  }
+  if (run.executionStatus === 'interrupted') {
+    return { label: 'Interrupted', className: 'bg-orange-50 text-orange-800 ring-orange-200' };
   }
   if (run.executionStatus === 'engine_error') {
     return { label: 'Engine Error', className: 'bg-rose-100 text-rose-900 ring-rose-300' };

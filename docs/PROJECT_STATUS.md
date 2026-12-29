@@ -1,38 +1,33 @@
 # Project Status — SiteLens QA
 
 **Last Updated:** 2026-12-29  
-**Current Milestone:** Phase 2A.1 (Accuracy, Reliability & False-Positive Prevention) — **Complete (Pending User Review)**
+**Current Milestone:** Phase 2B (Multi-Page Crawling and Broken-Link Detection) — **Complete (Pending User Review)**
 
 ## Completed Milestones
 
-- **Phase 0 & Phase 1:** Committed (`d1215b1` → `84ec282` on `main`, synced with `origin/main`).
-- **Phase 2A Checkpoint:** Local-only checkpoint commit **`2688a59`** on `main` (not pushed to GitHub; `SITELENS_SKIP_AUTO_PUSH=1`).
-- **Phase 2A.1 — Accuracy, Reliability & False-Positive Prevention (Uncommitted Working Tree — Awaiting Review):**
-  - **`packages/shared`:** Extended `redactSensitiveUrl` (OAuth `#` fragments, nested `redirect_uri` params, path tokens/emails/IDs), added `sanitizeEvidenceText` (embedded URLs, Bearer/Basic, JWTs, emails, cookies, ANSI stripping) & `sanitizeEvidenceRecord`, and added backward-compatible 4-tier classification, `relatedEvents`, `groupingReason`, `inspectionCoverage`, `coverageSummary`, `renderSignals`, and `classificationCounts` schemas.
-  - **`packages/engine`:**
-    - Added `correlation.ts` (deterministic grouping of blocked redirects + `ERR_BLOCKED_BY_CLIENT`, subresource `ERR_BLOCKED_BY_CLIENT.Inspector` under `METHOD_DISALLOWED`, `ERR_ABORTED` after blocked navigation, `"Failed to fetch"` after blocked `POST` reclassified as `potential_issue`, multi-signal suspected challenge detection, non-critical blocked `POST` as `informational`, coexistence of genuine defects).
-    - Added `modules/render-assessment.ts` (DOM signals + zero-dependency `node:zlib` PNG uniformity sampler; never flags legitimately minimal pages as defective).
-    - Fixed `browser-guard.ts` to record both `sourceUrl` and `affectedUrl` on policy-blocked redirects/requests.
-    - Enforced centralized text/record sanitization in `context.ts`, `page-load.ts`, `page-errors.ts`, `console-errors.ts`, and `runner.ts`.
-  - **`apps/api` & `apps/web`:** Updated API version (`0.2.1-phase2a1`), `RunService` counts/coverage wiring, dashboard 4-tier overview counts + Coverage badge, grouped findings + collapsible `Related Grouped Events` + correlation notes, incomplete/blank screenshot caption, Run History `Issues` column with `(+N)` secondary count and **`Legacy`** badge for pre-2A.1 records, and privacy advisory.
-  - **`tests/e2e`:** Moved E2E servers to dedicated ports (`4184`/`3011`/`5183` with Vite `--bypass-lock`) so `npm run test:e2e` never collides with your active `npm run dev` stack.
-  - **Existing `data/runs/` (26 files):** Left completely untouched; older records display cleanly as `Legacy`.
+- **Phase 0 & Phase 1:** Committed & pushed (`d1215b1` → `84ec282` on `origin/main`).
+- **Phase 2A:** Committed & pushed (`2688a59` on `origin/main`).
+- **Phase 2A.1:** Committed & pushed (`2c2c925` on `origin/main`).
+- **Phase 2B — Multi-Page Crawling & Broken-Link Detection (Uncommitted Working Tree — Awaiting Review):**
+  - **Milestone 2B.1 (Inherited Fixes):** Pre-validated redirect handoff (`route.fetch({ maxRedirects: 0 })` → abort superseded request → fresh `page.goto()` fixing `window.location`, `document.baseURI`, `<base href>`, and relative assets/links), unified `CrawlBudget` + `guarded-fetch.ts` routing 100% of crawler/`robots.txt`/`HEAD → GET` egress through `guard-proxy`, evidence-based third-party storage/challenge-widget error classification (no blind suppression), and **`"Configured Checks Completed"`** replacing `"Full Coverage"`.
+  - **Milestone 2B.2 (Crawler):** `packages/engine/src/crawl/{url-normalizer,exclusions,robots,link-extractor,crawler}.ts` — deterministic sequential BFS, exact origin+path scope, query-string & unsafe/auth/download/token exclusions, redirect-alias dedup, `robots.txt` politeness, HTTP `429` stop, shared crawl-wide hard caps (Quick 10 / Standard 25 / Extended 50, depth 1–3, 400/800/1500 requests, 50/100 MB, 25 MB PNGs).
+  - **Milestone 2B.3 (Broken-Link Detection):** `packages/engine/src/crawl/link-checker.ts` — reuses crawled page results (zero redundant requests), `HEAD` → `GET` confirmation on `400`/`403`/`404`/`405`/`410`/`5xx`/errors, 10 explicit link statuses, unique destination grouping with source pages & link text, zero double-counting.
+  - **Milestone 2B.4 (API, Persistence & Dashboard):** Parent/child JSON storage (`data/runs/<runId>.json`, `data/crawl-pages/<runId>/<pageId>.json`, `links.json`), `POST /api/runs/:runId/cancel`, `GET /api/runs/:runId/pages/:pageId`, `GET /api/runs/:runId/links`, startup `recoverInterruptedRuns()` (`queued`/`running` → `interrupted`), `API_VERSION = 0.2.2-phase2b`, 3-mode launcher (`Demo Fixtures` | `Website URL` | `Site Crawl`), live honest progress panel (no fake % or ETA), page table with filter/sort + individual page modal, grouped broken-link & skipped inventory tab, and updated Run History badges (`Demo`, `Single-Page`, `Site Crawl`, `Site Crawl · Demo`, `Legacy`, `Cancelled`, `Interrupted`).
+  - **Milestone 2B.5 (Controlled Multi-Page Fixture):** Added isolated `/multipage/*` and `/multipage-ratelimit/*` routes inside `fixtures/demo-site/src/multipage.ts` (leaving `/healthy` and `/faulty` untouched) with test hit counters proving `unsafeActionHits === 0`, `queryParamHits === 0`, and `rateLimitPageCHits === 0`.
+  - **Existing `data/runs/` (34 files):** Preserved completely untouched.
 
-## Root Causes Fixed
+## Known Limitations
 
-1. **Scenario A (HTTP `202` + blocked `POST` + `"Failed to fetch"`):** Reclassified fetch-failure exceptions occurring after a blocked request as `potential_issue` (`low`, linked to the blocked request), added multi-signal challenge detection, and grouped `ERR_BLOCKED_BY_CLIENT.Inspector` under the blocked `POST` limitation.
-2. **Scenario B (Blocked auth redirect → 3 findings):** Fixed `browser-guard.ts` to store both `sourceUrl` and `affectedUrl` so `ERR_BLOCKED_BY_CLIENT` and `page-load` errors collapse into `relatedEvents[]` under the single primary `scan_limitation`.
-3. **Scenario C (HTTP `200` + blocked auth redirect + aborted scripts):** Correlated `ERR_ABORTED` requests triggered after a blocked top-level navigation under the limitation instead of counting them as high-severity website defects; standalone `ERR_ABORTED` stays `potential_issue`.
-4. **Unreachable navigation outcome regression:** Caught by `runner.test.ts` — ensured `inspectionCoverage === 'unusable'` or `httpStatus === null && !navigationSucceeded` resolves to `siteOutcome: 'inconclusive'` rather than `'issues_found'`.
-
-## Known Limitations / Remaining Verification
-
-- **No live public third-party website has been scanned in automated tests** (strictly offline local fixtures). Manual authorized public-site re-test recommended before Phase 2B.
-- **Honest network-safety caveats:** Documented in `docs/NETWORK_SAFETY.md` (non-MITM HTTPS `CONNECT` method blind spot, subresource redirect Layer-1-only checking, `route.fetch()` relative-URL caveat).
-- **Phase 2B excluded:** Crawling, broken-link traversal, accessibility, performance vitals, AI, auth, DB migration.
+- Sequential crawling only (no parallel tabs in Phase 2B).
+- Query-string links and hash-based SPA routes (`#/route`) are excluded by default.
+- Soft-404 pages returning HTTP `200` are not automatically flagged.
+- Non-MITM HTTPS `CONNECT` proxy cannot inspect encrypted HTTP methods/paths (enforced in Layer 2 `browser-guard` / `guarded-fetch`).
+- Subresource/iframe `3xx` redirects rely on Layer 1 (`guard-proxy`) destination/DNS/port/byte checks.
+- Screenshots cannot be automatically scrubbed for sensitive visible data.
+- **No live public third-party website has been crawled in automated tests** (strictly offline local fixtures).
 
 ## Next Steps (Awaiting User Approval)
 
-1. Review Phase 2A.1 walkthrough and test manually on an authorized public website (plus optionally clean/review older external runs in `data/runs/`).
-2. Approve a local Git checkpoint commit for Phase 2A.1 (bypassing auto-push unless push is also approved).
-3. Plan Phase 2B after sign-off.
+1. Review `phase_2b_walkthrough.md` and restart `npm run dev` to verify Phase 2B manually.
+2. Optionally supply an explicitly authorized public website URL for a small live smoke crawl.
+3. Approve a local Git checkpoint commit (or GitHub push) for Phase 2B before planning Phase 2C.

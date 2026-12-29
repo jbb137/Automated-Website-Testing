@@ -8,6 +8,7 @@ import {
   type ScanLimitation,
   type ScanLimitsSnapshot,
 } from '@sitelens/shared';
+import type { CrawlBudget } from './crawl-budget.js';
 import type { PolicyBlockEvent } from './guard-proxy.js';
 import { validateExternalUrlWithDns, type DnsLookupFn } from './ip-check.js';
 
@@ -31,10 +32,14 @@ export interface BrowserGuardOptions {
   page: Page;
   initialUrl: string;
   limits: ScanLimitsSnapshot;
+  budget?: CrawlBudget;
+  /** Optional strict scope predicate (used by crawl mode for exact origin + path prefix). */
+  scopePredicate?: (candidateUrl: URL) => boolean;
   lookupFn?: DnsLookupFn;
   allowPrivateNetworkForTest?: boolean;
   onPolicyBlock: (event: PolicyBlockEvent) => void;
   onRedirectHop: (hop: RedirectHop) => void;
+  onRedirectHandoff?: (abortedUrl: string) => void;
   onLimitation: (limitation: ScanLimitation) => void;
 }
 
@@ -43,6 +48,8 @@ export interface BrowserGuardState {
   getRedirectCount: () => number;
   hasTopLevelPolicyBlock: () => boolean;
   hasRequestLimitReached: () => boolean;
+  setNavigating: (active: boolean) => void;
+  consumePendingRedirect: () => string | null;
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -68,7 +75,25 @@ export async function attachBrowserSecurityGuards(
   let topLevelPolicyBlocked = false;
   let popupCount = 0;
   let websocketCount = 0;
+  let isNavigating = false;
+  let pendingRedirect: string | null = null;
   const visitedTopLevelUrls = new Set<string>([initialParsed.toString()]);
+
+  const isTargetInScope = (candidate: URL): boolean =>
+    options.scopePredicate
+      ? options.scopePredicate(candidate)
+      : isSameAuthorizedScope(initialHostname, candidate.hostname);
+
+  const tryConsumeBudgetRequest = (): boolean => {
+    if (outgoingRequests >= limits.maxRequests) {
+      return false;
+    }
+    if (options.budget && !options.budget.tryConsumeRequest()) {
+      return false;
+    }
+    outgoingRequests += 1;
+    return true;
+  };
 
   // Block popups / extra windows spawned by inspected pages.
   context.on('page', (newPage) => {
@@ -201,19 +226,20 @@ export async function attachBrowserSecurityGuards(
       return;
     }
 
-    if (outgoingRequests >= limits.maxRequests) {
+    if (!tryConsumeBudgetRequest()) {
       if (!requestLimitReached) {
         requestLimitReached = true;
+        const limitValue = options.budget ? options.budget.maxRequests : limits.maxRequests;
         options.onLimitation({
           code: 'REQUEST_LIMIT_REACHED',
-          message: `Scan reached the maximum limit of ${limits.maxRequests} outgoing requests.`,
-          count: outgoingRequests,
+          message: `Scan reached the maximum limit of ${limitValue} outgoing requests.`,
+          count: options.budget ? options.budget.getStats().requestsUsed : outgoingRequests,
         });
       }
       await blockRoute(
         route,
         'REQUEST_LIMIT_EXCEEDED',
-        `Exceeded maximum outgoing request limit (${limits.maxRequests}).`,
+        `Exceeded maximum outgoing request limit (${options.budget ? options.budget.maxRequests : limits.maxRequests}).`,
         rawUrl,
         rawUrl,
         'info',
@@ -243,11 +269,11 @@ export async function attachBrowserSecurityGuards(
       return;
     }
 
-    if (isTopLevelNavigation && !isSameAuthorizedScope(initialHostname, parsed.hostname)) {
+    if (isTopLevelNavigation && !isTargetInScope(parsed)) {
       await blockRoute(
         route,
         'REDIRECT_OUT_OF_SCOPE',
-        `Blocked top-level navigation outside authorized host scope (${initialHostname} -> ${parsed.hostname}).`,
+        `Blocked top-level navigation outside authorized scope (${initialHostname} -> ${parsed.hostname}${parsed.pathname}).`,
         rawUrl,
         rawUrl,
         'medium',
@@ -257,36 +283,31 @@ export async function attachBrowserSecurityGuards(
       return;
     }
 
-    outgoingRequests += 1;
-
     if (!isTopLevelNavigation) {
       await route.continue();
       return;
     }
 
-    // Inspect and manually follow top-level 3xx redirects so EVERY hop is validated.
+    // Inspect top-level 3xx redirects before Chromium connects so EVERY hop is validated.
     // Playwright's context.route() is NOT re-invoked for Chromium-followed redirect hops.
+    // When redirecting during page.goto(), hand the validated URL back so runPageLoadCheck
+    // re-navigates genuinely (fixing window.location, document.baseURI, and relative URLs).
     try {
-      let currentUrl = rawUrl;
-      let response = await route.fetch({ maxRedirects: 0 });
+      const response = await route.fetch({ maxRedirects: 0 });
+      const status = response.status();
+      const locationHeader = response.headers()['location'];
 
-      while (true) {
-        const status = response.status();
-        const locationHeader = response.headers()['location'];
-        if (!REDIRECT_STATUSES.has(status) || !locationHeader) {
-          break;
-        }
-
+      if (REDIRECT_STATUSES.has(status) && locationHeader) {
         let nextUrl: URL;
         try {
-          nextUrl = new URL(locationHeader, currentUrl);
+          nextUrl = new URL(locationHeader, rawUrl);
         } catch {
           await blockRoute(
             route,
             'REDIRECT_INVALID',
-            `Blocked malformed redirect target from ${redactSensitiveUrl(currentUrl)}.`,
+            `Blocked malformed redirect target from ${redactSensitiveUrl(rawUrl)}.`,
             rawUrl,
-            currentUrl,
+            rawUrl,
             'medium',
             true,
           );
@@ -294,7 +315,7 @@ export async function attachBrowserSecurityGuards(
         }
 
         const nextUrlString = nextUrl.toString();
-        const redactedFrom = redactSensitiveUrl(currentUrl);
+        const redactedFrom = redactSensitiveUrl(rawUrl);
         const redactedTo = redactSensitiveUrl(nextUrlString);
 
         if (visitedTopLevelUrls.has(nextUrlString)) {
@@ -329,12 +350,12 @@ export async function attachBrowserSecurityGuards(
           return;
         }
 
-        if (!isSameAuthorizedScope(initialHostname, nextUrl.hostname)) {
+        if (!isTargetInScope(nextUrl)) {
           options.onRedirectHop({ fromUrl: redactedFrom, toUrl: redactedTo, statusCode: status });
           await blockRoute(
             route,
             'REDIRECT_OUT_OF_SCOPE',
-            `Blocked redirect outside authorized host scope (${initialHostname} -> ${nextUrl.hostname}).`,
+            `Blocked redirect outside authorized scope (${initialHostname} -> ${nextUrl.hostname}${nextUrl.pathname}).`,
             rawUrl,
             nextUrlString,
             'medium',
@@ -362,19 +383,23 @@ export async function attachBrowserSecurityGuards(
           return;
         }
 
-        if (outgoingRequests >= limits.maxRequests) {
+        if (
+          outgoingRequests >= limits.maxRequests ||
+          (options.budget && options.budget.getStats().requestsUsed >= options.budget.maxRequests)
+        ) {
           if (!requestLimitReached) {
             requestLimitReached = true;
+            const limitValue = options.budget ? options.budget.maxRequests : limits.maxRequests;
             options.onLimitation({
               code: 'REQUEST_LIMIT_REACHED',
-              message: `Scan reached the maximum limit of ${limits.maxRequests} outgoing requests.`,
-              count: outgoingRequests,
+              message: `Scan reached the maximum limit of ${limitValue} outgoing requests.`,
+              count: options.budget ? options.budget.getStats().requestsUsed : outgoingRequests,
             });
           }
           await blockRoute(
             route,
             'REQUEST_LIMIT_EXCEEDED',
-            `Exceeded maximum outgoing request limit (${limits.maxRequests}).`,
+            `Exceeded maximum outgoing request limit (${options.budget ? options.budget.maxRequests : limits.maxRequests}).`,
             rawUrl,
             nextUrlString,
             'info',
@@ -384,12 +409,24 @@ export async function attachBrowserSecurityGuards(
         }
 
         redirectCount += 1;
-        outgoingRequests += 1;
         visitedTopLevelUrls.add(nextUrlString);
         options.onRedirectHop({ fromUrl: redactedFrom, toUrl: redactedTo, statusCode: status });
 
-        currentUrl = nextUrlString;
-        response = await route.fetch({ url: nextUrlString, maxRedirects: 0 });
+        if (isNavigating) {
+          pendingRedirect = nextUrlString;
+          options.onRedirectHandoff?.(rawUrl);
+          await route.abort('aborted');
+          return;
+        }
+
+        // Post-load top-level redirect triggered by JS/meta refresh: do not let Chromium follow unvalidated.
+        options.onLimitation({
+          code: 'POST_LOAD_REDIRECT_DEFERRED',
+          message: `A top-level redirect after page load (${redactedTo}) was stopped to preserve scope and accurate document location.`,
+        });
+        options.onRedirectHandoff?.(rawUrl);
+        await route.abort('aborted');
+        return;
       }
 
       await route.fulfill({ response });
@@ -414,5 +451,16 @@ export async function attachBrowserSecurityGuards(
     getRedirectCount: () => redirectCount,
     hasTopLevelPolicyBlock: () => topLevelPolicyBlocked,
     hasRequestLimitReached: () => requestLimitReached,
+    setNavigating: (active: boolean) => {
+      isNavigating = active;
+      if (!active) {
+        pendingRedirect = null;
+      }
+    },
+    consumePendingRedirect: () => {
+      const next = pendingRedirect;
+      pendingRedirect = null;
+      return next;
+    },
   };
 }
