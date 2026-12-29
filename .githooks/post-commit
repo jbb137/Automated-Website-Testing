@@ -1,0 +1,28 @@
+#!/bin/sh
+# Auto-push committed checkpoints to origin for off-machine backup.
+# Skip once with SITELENS_SKIP_AUTO_PUSH=1 (for example, local-only agent commits).
+
+if [ "${SITELENS_SKIP_AUTO_PUSH:-0}" = "1" ]; then
+  echo "[post-commit] Skipping auto-push (SITELENS_SKIP_AUTO_PUSH=1)."
+  exit 0
+fi
+
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null)
+if [ -z "$branch" ]; then
+  echo "[post-commit] Detached HEAD detected; skipping auto-push."
+  exit 0
+fi
+
+if ! git remote get-url origin >/dev/null 2>&1; then
+  echo "[post-commit] Remote 'origin' is not configured; skipping auto-push."
+  exit 0
+fi
+
+echo "[post-commit] Auto-pushing '$branch' to origin..."
+if ! git push origin "$branch"; then
+  echo "[post-commit] WARNING: Auto-push failed. Your commit IS saved locally."
+  echo "[post-commit] Run 'git push -u origin $branch' later once connectivity/auth is ready."
+fi
+
+# Never fail the local commit if the remote push could not complete.
+exit 0

@@ -53,6 +53,7 @@
 | `npm run test:e2e`           | Run Playwright end-to-end test against the full running dashboard                      |
 | `npm run check`              | Run `typecheck`, `lint`, `format:check`, `test`, and `build` in sequence               |
 | `npm run playwright:install` | Install Playwright's Chromium binary locally                                           |
+| `npm run hooks:install`      | Enable the local `.githooks/post-commit` auto-push backup hook                         |
 
 ## Project Structure
 
@@ -74,6 +75,14 @@ data/                  Runtime-only run JSON records & PNG screenshots (gitignor
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Planned future development phases
 - [docs/PROJECT_STATUS.md](./docs/PROJECT_STATUS.md) — Current progress, known limitations, and next steps
 - [docs/TESTING.md](./docs/TESTING.md) — Automated and manual verification strategy and fixture expectations
+
+## Automatic Git Backup Hook
+
+This repository includes `.githooks/post-commit`, which automatically pushes each committed checkpoint to `origin` for off-machine backup. If you are offline or authentication fails, the local commit still succeeds and prints a warning.
+
+- Enable on a fresh clone: `npm run hooks:install`
+- Skip auto-push for one commit (PowerShell): `$env:SITELENS_SKIP_AUTO_PUSH='1'; git commit -m "..."; Remove-Item Env:SITELENS_SKIP_AUTO_PUSH`
+- Disable auto-push: `git config --unset core.hooksPath`
 
 ## Troubleshooting
 

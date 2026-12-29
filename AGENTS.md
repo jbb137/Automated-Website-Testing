@@ -49,4 +49,7 @@ Before considering any change complete:
 3. Visually verify dashboard changes in a browser when UI code is modified.
 4. Do not weaken assertions, disable lint rules, or skip failing tests to force green builds.
 5. Update `docs/PROJECT_STATUS.md` (and `docs/ARCHITECTURE.md` / `docs/TESTING.md` / `README.md` if impacted) after substantial changes.
-6. Only commit locally when appropriate; never push without approval.
+6. Only commit locally when appropriate; never push without explicit user approval.
+   - **Important:** This repository includes `.githooks/post-commit`, which auto-pushes commits to `origin` when `core.hooksPath` is set to `.githooks`.
+   - Because agents must ask before pushing, do **not** trigger that hook without approval. When creating an approved local-only commit in PowerShell 5.1, bypass the auto-push once with:
+     `$env:SITELENS_SKIP_AUTO_PUSH='1'; git commit -m "..."; Remove-Item Env:SITELENS_SKIP_AUTO_PUSH`
