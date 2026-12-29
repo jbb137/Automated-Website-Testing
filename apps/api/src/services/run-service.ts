@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_EXTERNAL_SCAN_LIMITS,
+  countClassifications,
   countSeverities,
+  emptyClassificationCounts,
   emptySeverityCounts,
   getDemoTargetById,
   redactSensitiveUrl,
@@ -117,6 +119,9 @@ export class RunService {
       authorizationConfirmed: false,
       executionStatus: 'queued',
       siteOutcome: null,
+      inspectionCoverage: 'legacy_unknown',
+      coverageSummary: null,
+      renderSignals: null,
       currentStep: 'Queued for browser execution',
       createdAt,
       startedAt: null,
@@ -137,6 +142,7 @@ export class RunService {
       limitations: [],
       findings: [],
       findingCount: 0,
+      classificationCounts: emptyClassificationCounts(),
       severityCounts: emptySeverityCounts(),
       artifacts: [],
       engineError: null,
@@ -208,6 +214,9 @@ export class RunService {
       authorizationConfirmed: true,
       executionStatus: 'queued',
       siteOutcome: null,
+      inspectionCoverage: 'legacy_unknown',
+      coverageSummary: null,
+      renderSignals: null,
       currentStep: 'Queued for guarded external browser scan',
       createdAt,
       startedAt: null,
@@ -228,6 +237,7 @@ export class RunService {
       limitations: [],
       findings: [],
       findingCount: 0,
+      classificationCounts: emptyClassificationCounts(),
       severityCounts: emptySeverityCounts(),
       artifacts: [],
       engineError: null,
@@ -316,16 +326,22 @@ export class RunService {
             runId: initialRun.id,
             module: 'screenshot',
             category: 'evidence_error',
+            classification: 'scan_limitation',
             severity: 'high',
             title: 'Failed to persist screenshot evidence',
             description: 'Screenshot was captured but could not be written to local storage.',
             affectedUrl: initialRun.targetUrl,
             evidence: { errorMessage: message.slice(0, 500) },
+            groupingReason: null,
+            relatedEvents: [],
+            isConfirmedSiteDefect: false,
             timestamp: new Date().toISOString(),
             screenshotArtifactId: null,
           });
           if (engineResult.executionStatus === 'completed') {
-            siteOutcome = 'inconclusive';
+            siteOutcome = findings.some((f) => f.classification === 'detected_issue')
+              ? 'issues_found'
+              : 'inconclusive';
           }
         }
       }
@@ -334,6 +350,9 @@ export class RunService {
         ...latestRun,
         executionStatus: engineResult.executionStatus,
         siteOutcome,
+        inspectionCoverage: engineResult.inspectionCoverage,
+        coverageSummary: engineResult.coverageSummary,
+        renderSignals: engineResult.renderSignals,
         currentStep:
           engineResult.executionStatus === 'engine_error'
             ? 'Stopped due to engine error'
@@ -347,6 +366,7 @@ export class RunService {
         limitations: engineResult.limitations,
         findings,
         findingCount: findings.length,
+        classificationCounts: countClassifications(findings),
         severityCounts: countSeverities(findings),
         artifacts,
         engineError: engineResult.engineError,
@@ -361,6 +381,8 @@ export class RunService {
         ...latestRun,
         executionStatus: 'engine_error',
         siteOutcome: null,
+        inspectionCoverage: 'unusable',
+        coverageSummary: 'Testing engine orchestration stopped due to an unexpected API error.',
         currentStep: 'Stopped due to unexpected API error',
         completedAt,
         totalDurationMs: Date.now() - Date.parse(startedAt),

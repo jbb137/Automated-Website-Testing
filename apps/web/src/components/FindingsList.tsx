@@ -1,43 +1,44 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
-import type { Finding, FindingCategory } from '@sitelens/shared';
-import { categoryLabel, formatTimestamp, severityClasses } from '../lib/format.js';
+import { CheckCircle2, ChevronDown, ChevronRight, Layers } from 'lucide-react';
+import type { Finding, FindingClassification } from '@sitelens/shared';
+import {
+  categoryLabel,
+  classificationMeta,
+  formatTimestamp,
+  severityClasses,
+} from '../lib/format.js';
 
 interface FindingsListProps {
   findings: Finding[];
   isRunning: boolean;
 }
 
-type FilterKey = 'all' | FindingCategory;
+type FilterKey = 'all' | FindingClassification;
 
 const FILTER_OPTIONS: readonly { key: FilterKey; label: string }[] = [
   { key: 'all', label: 'All' },
-  { key: 'console_error', label: 'Console' },
-  { key: 'uncaught_exception', label: 'Exceptions' },
-  { key: 'http_error', label: 'HTTP Errors' },
-  { key: 'network_failure', label: 'Network' },
-  { key: 'navigation', label: 'Navigation' },
-  { key: 'access_restricted', label: 'Restricted' },
-  { key: 'rate_limited', label: 'Rate Limited' },
-  { key: 'policy_blocked', label: 'Policy Blocked' },
-  { key: 'evidence_error', label: 'Evidence' },
+  { key: 'detected_issue', label: 'Detected Issues' },
+  { key: 'potential_issue', label: 'Needs Verification' },
+  { key: 'scan_limitation', label: 'Limitations' },
+  { key: 'informational', label: 'Info' },
+  { key: 'legacy_unclassified', label: 'Legacy' },
 ];
 
 export function FindingsList({ findings, isRunning }: FindingsListProps) {
   const [selectedFilter, setSelectedFilter] = useState<FilterKey>('all');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
 
-  const countsByCategory = useMemo(() => {
+  const countsByGroup = useMemo(() => {
     const map = new Map<FilterKey, number>();
     map.set('all', findings.length);
     for (const finding of findings) {
-      map.set(finding.category, (map.get(finding.category) ?? 0) + 1);
+      map.set(finding.classification, (map.get(finding.classification) ?? 0) + 1);
     }
     return map;
   }, [findings]);
 
   const effectiveFilter =
-    selectedFilter !== 'all' && (countsByCategory.get(selectedFilter) ?? 0) === 0
+    selectedFilter !== 'all' && (countsByGroup.get(selectedFilter) ?? 0) === 0
       ? 'all'
       : selectedFilter;
 
@@ -45,7 +46,7 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
     if (effectiveFilter === 'all') {
       return findings;
     }
-    return findings.filter((item) => item.category === effectiveFilter);
+    return findings.filter((item) => item.classification === effectiveFilter);
   }, [findings, effectiveFilter]);
 
   const toggleExpanded = (id: string) => {
@@ -68,18 +69,20 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
       <div className="border-b border-slate-200 px-5 py-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 id="findings-heading" className="text-sm font-semibold text-slate-900">
-            Detailed Findings ({findings.length})
+            Findings &amp; Observations ({findings.length})
           </h3>
           {findings.length > 0 && (
-            <span className="text-xs text-slate-500">Click any row to inspect raw evidence</span>
+            <span className="text-xs text-slate-500">
+              Click any row to inspect grouped events &amp; evidence
+            </span>
           )}
         </div>
 
         <div className="mt-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Filter findings">
           {FILTER_OPTIONS.filter(
-            (opt) => opt.key === 'all' || (countsByCategory.get(opt.key) ?? 0) > 0,
+            (opt) => opt.key === 'all' || (countsByGroup.get(opt.key) ?? 0) > 0,
           ).map((option) => {
-            const count = countsByCategory.get(option.key) ?? 0;
+            const count = countsByGroup.get(option.key) ?? 0;
             const active = effectiveFilter === option.key;
             return (
               <button
@@ -125,12 +128,15 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
           </div>
         ) : visibleFindings.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-6 py-8 text-center text-xs text-slate-600">
-            No findings match the selected category filter.
+            No items match the selected filter.
           </div>
         ) : (
           <div className="space-y-2.5">
             {visibleFindings.map((finding) => {
               const expanded = expandedIds.has(finding.id);
+              const classMeta = classificationMeta(finding.classification);
+              const relatedCount = finding.relatedEvents?.length ?? 0;
+
               return (
                 <article
                   key={finding.id}
@@ -148,7 +154,12 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
                       <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${classMeta.className}`}
+                        >
+                          {classMeta.label}
+                        </span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ring-1 ${severityClasses(
                             finding.severity,
@@ -159,11 +170,16 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
                         <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
                           {categoryLabel(finding.category)}
                         </span>
-                        <span className="text-sm font-semibold text-slate-900">
-                          {finding.title}
-                        </span>
+                        {relatedCount > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-indigo-200">
+                            <Layers className="h-3 w-3" />+{relatedCount} grouped
+                          </span>
+                        )}
                       </div>
-                      <p className="mt-1 line-clamp-2 text-xs text-slate-600">
+                      <div className="mt-1.5 text-sm font-semibold text-slate-900">
+                        {finding.title}
+                      </div>
+                      <p className="mt-0.5 line-clamp-2 text-xs text-slate-600">
                         {finding.description}
                       </p>
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
@@ -174,8 +190,14 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
                   </button>
 
                   {expanded && (
-                    <div className="border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs">
-                      <div className="mb-2 grid gap-2 sm:grid-cols-2">
+                    <div className="space-y-3 border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                      {finding.groupingReason && (
+                        <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-indigo-950">
+                          <strong>Correlation note:</strong> {finding.groupingReason}
+                        </div>
+                      )}
+
+                      <div className="grid gap-2 sm:grid-cols-2">
                         <div>
                           <div className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
                             Check Module
@@ -191,14 +213,46 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
                           </div>
                         </div>
                       </div>
+
                       <div>
                         <div className="mb-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
-                          Observed Evidence
+                          Observed Evidence (Sanitized)
                         </div>
                         <pre className="max-h-64 overflow-auto rounded-lg border border-slate-200 bg-white p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-slate-800">
                           {JSON.stringify(finding.evidence, null, 2)}
                         </pre>
                       </div>
+
+                      {relatedCount > 0 && (
+                        <div>
+                          <div className="mb-1.5 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+                            Related Grouped Events ({relatedCount})
+                          </div>
+                          <div className="space-y-2">
+                            {finding.relatedEvents.map((related, idx) => (
+                              <div
+                                key={`${related.eventType}-${related.timestamp}-${idx}`}
+                                className="rounded-lg border border-slate-200 bg-white p-2.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-semibold text-slate-800">
+                                    {related.summary}
+                                  </span>
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                                    {related.eventType}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 break-all font-mono text-[11px] text-slate-500">
+                                  {related.affectedUrl}
+                                </div>
+                                <pre className="mt-1.5 max-h-40 overflow-auto rounded bg-slate-50 p-2 font-mono text-[10px] whitespace-pre-wrap text-slate-700">
+                                  {JSON.stringify(related.evidence, null, 2)}
+                                </pre>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </article>

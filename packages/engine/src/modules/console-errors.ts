@@ -1,5 +1,5 @@
 import type { ConsoleMessage, Page } from 'playwright';
-import { redactSensitiveUrl } from '@sitelens/shared';
+import { redactSensitiveUrl, sanitizeEvidenceText } from '@sitelens/shared';
 import type { RunContext } from '../context.js';
 import type { CheckModule } from './index.js';
 
@@ -25,7 +25,7 @@ export function createConsoleErrorsModule(): CheckModule {
         }
         const location = msg.location();
         captured.push({
-          text: msg.text().slice(0, 2000),
+          text: sanitizeEvidenceText(msg.text().slice(0, 2000)),
           url: redactSensitiveUrl(location.url || context.requestedUrl),
           lineNumber: location.lineNumber,
           columnNumber: location.columnNumber,

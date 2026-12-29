@@ -140,6 +140,8 @@ export function ScanWorkspace({
                 artifact={screenshotArtifact}
                 pageTitle={activeRun.page.pageTitle}
                 isRunning={isScanning}
+                inspectionCoverage={activeRun.inspectionCoverage}
+                renderSignals={activeRun.renderSignals}
               />
             </div>
           </div>

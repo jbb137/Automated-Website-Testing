@@ -47,7 +47,7 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                   <th className="px-4 py-3">Target</th>
                   <th className="px-3 py-3">Outcome</th>
                   <th className="px-3 py-3">HTTP</th>
-                  <th className="px-3 py-3">Findings</th>
+                  <th className="px-3 py-3">Issues</th>
                   <th className="px-3 py-3">Duration</th>
                   <th className="px-3 py-3">Created</th>
                   <th className="px-4 py-3 text-right">Action</th>
@@ -56,6 +56,11 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
               <tbody className="divide-y divide-slate-200">
                 {runs.map((run) => {
                   const badge = outcomeBadge(run);
+                  const counts = run.classificationCounts;
+                  const secondaryCount = counts
+                    ? counts.potentialIssues + counts.scanLimitations + counts.informational
+                    : 0;
+
                   return (
                     <tr key={run.id} className="transition hover:bg-slate-50">
                       <td className="px-4 py-3">
@@ -70,6 +75,11 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                           >
                             {run.isControlledFixture ? 'Demo' : 'External'}
                           </span>
+                          {counts === null && (
+                            <span className="inline-flex whitespace-nowrap rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-300">
+                              Legacy
+                            </span>
+                          )}
                         </div>
                         <div className="max-w-[220px] truncate font-mono text-[11px] text-slate-500">
                           {run.targetUrl}
@@ -86,7 +96,18 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                         {run.httpStatus ?? '—'}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-700">
-                        {run.findingCount}
+                        {counts === null ? (
+                          <span>{run.findingCount}</span>
+                        ) : (
+                          <span>
+                            <span>{counts.detectedIssues}</span>
+                            {secondaryCount > 0 && (
+                              <span className="ml-1 text-[10px] text-slate-500">
+                                (+{secondaryCount})
+                              </span>
+                            )}
+                          </span>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-700">
                         {formatDuration(run.totalDurationMs)}

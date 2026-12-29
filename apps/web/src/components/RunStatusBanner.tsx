@@ -1,6 +1,6 @@
 import { AlertOctagon, AlertTriangle, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import type { RunRecord } from '@sitelens/shared';
-import { formatTimestamp, outcomeBadge } from '../lib/format.js';
+import { coverageMeta, formatTimestamp, outcomeBadge } from '../lib/format.js';
 
 interface RunStatusBannerProps {
   run: RunRecord;
@@ -8,6 +8,7 @@ interface RunStatusBannerProps {
 
 export function RunStatusBanner({ run }: RunStatusBannerProps) {
   const badge = outcomeBadge(run);
+  const coverage = coverageMeta(run.inspectionCoverage);
   const sourceLabel = run.isControlledFixture ? 'Controlled Demo Fixture' : 'External Website';
   const sourceBadgeClass = run.isControlledFixture
     ? 'bg-white/80 text-slate-600 ring-slate-200'
@@ -86,21 +87,22 @@ export function RunStatusBanner({ run }: RunStatusBannerProps) {
   const containerClass = isPassed
     ? 'border-emerald-200 bg-emerald-50/70'
     : isInconclusive
-      ? 'border-rose-200 bg-rose-50/70'
+      ? 'border-sky-200 bg-sky-50/70'
       : 'border-amber-200 bg-amber-50/70';
 
   const Icon = isPassed ? CheckCircle2 : isInconclusive ? AlertOctagon : AlertTriangle;
   const iconClass = isPassed
     ? 'text-emerald-700'
     : isInconclusive
-      ? 'text-rose-700'
+      ? 'text-sky-700'
       : 'text-amber-700';
 
-  const summaryMessage = isPassed
+  const detectedCount = run.classificationCounts?.detectedIssues ?? run.findingCount;
+  const fallbackMessage = isPassed
     ? 'No issues detected in the executed checks, and screenshot evidence was captured.'
     : isInconclusive
-      ? 'Execution finished, but access restrictions, policy blocks, limits, or missing navigation/screenshot evidence prevented a conclusive pass.'
-      : `${run.findingCount} ${run.findingCount === 1 ? 'finding was' : 'findings were'} recorded during the executed browser checks.`;
+      ? 'Execution finished, but restrictions, policy blocks, uncertain errors, or incomplete rendering prevented a conclusive result. Manual verification is recommended.'
+      : `${detectedCount} detected website ${detectedCount === 1 ? 'issue was' : 'issues were'} observed during the executed browser checks.`;
 
   return (
     <div role="status" className={`rounded-xl border p-4 ${containerClass}`}>
@@ -116,12 +118,19 @@ export function RunStatusBanner({ run }: RunStatusBannerProps) {
                 {badge.label}
               </span>
               <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${coverage.className}`}
+              >
+                {coverage.label}
+              </span>
+              <span
                 className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${sourceBadgeClass}`}
               >
                 {sourceLabel}
               </span>
             </div>
-            <p className="mt-0.5 text-xs text-slate-700">{summaryMessage}</p>
+            <p className="mt-0.5 text-xs text-slate-700">
+              {run.coverageSummary ?? fallbackMessage}
+            </p>
           </div>
         </div>
         <div className="text-left text-[11px] text-slate-600 sm:text-right">

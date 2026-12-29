@@ -15,8 +15,43 @@ export const DEFAULT_EXTERNAL_SCAN_LIMITS = {
 } as const;
 
 const SENSITIVE_PARAM_PATTERN =
-  /^(?:token|access_token|id_token|refresh_token|api_?key|key|secret|client_secret|password|passwd|pwd|auth|authorization|code|session|session_?id|sid|sig|signature|jwt|cookie|credential|bearer|x-amz-signature|x-amz-security-token|x-amz-credential)$/i;
+  /^(?:token|access_token|id_token|refresh_token|oauth_token|api_?key|key|secret|client_secret|password|passwd|pwd|auth|authorization|code|code_verifier|verifier|state|nonce|csrf|xsrf|session|session_?id|sid|sig|signature|jwt|cookie|credential|bearer|email|user|username|uid|account|acct|login_hint|x-amz-signature|x-amz-security-token|x-amz-credential)$/i;
 
+const NESTED_URL_PARAM_PATTERN = /^(?:redirect_uri|return_to|next|continue|goto|target|url)$/i;
+
+const TOKEN_PATH_PREFIXES = new Set([
+  'token',
+  'tokens',
+  'reset',
+  'reset-password',
+  'verify',
+  'magic',
+  'magic-link',
+  'invite',
+  'invites',
+  'session',
+  'sessions',
+  'oauth',
+  's',
+]);
+
+const PERSONAL_ID_PATH_PREFIXES = new Set([
+  'user',
+  'users',
+  'account',
+  'accounts',
+  'profile',
+  'profiles',
+  'inbox',
+  'member',
+  'members',
+]);
+
+const JWT_SEGMENT_PATTERN = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}$/;
+const EMAIL_PATTERN = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+const OPAQUE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,}$/;
+const UUID_SEGMENT_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LONG_HEX_PATTERN = /^[0-9a-f]{24,}$/i;
 const IPV4_LITERAL_PATTERN = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
 function hasControlOrWhitespace(value: string): boolean {
@@ -45,45 +80,196 @@ export interface ExternalUrlSyntaxFailure {
 
 export type ExternalUrlSyntaxResult = ExternalUrlSyntaxSuccess | ExternalUrlSyntaxFailure;
 
+function redactKeyValuePairs(queryOrFragment: string): string {
+  return queryOrFragment
+    .split('&')
+    .map((pair) => {
+      const eqIndex = pair.indexOf('=');
+      if (eqIndex === -1) {
+        return pair;
+      }
+      const rawKey = pair.slice(0, eqIndex);
+      const rawValue = pair.slice(eqIndex + 1);
+      let decodedKey: string;
+      try {
+        decodedKey = decodeURIComponent(rawKey.replace(/\+/g, ' '));
+      } catch {
+        decodedKey = rawKey;
+      }
+      if (SENSITIVE_PARAM_PATTERN.test(decodedKey)) {
+        return `${rawKey}=[REDACTED]`;
+      }
+      if (NESTED_URL_PARAM_PATTERN.test(decodedKey) && rawValue) {
+        try {
+          const decodedVal = decodeURIComponent(rawValue);
+          if (decodedVal.startsWith('http://') || decodedVal.startsWith('https://')) {
+            return `${rawKey}=${encodeURIComponent(redactSensitiveUrl(decodedVal))}`;
+          }
+        } catch {
+          return pair;
+        }
+      }
+      if (JWT_SEGMENT_PATTERN.test(rawValue)) {
+        return `${rawKey}=[REDACTED_JWT]`;
+      }
+      return pair;
+    })
+    .join('&');
+}
+
+function redactPathSegments(pathPart: string): string {
+  const segments = pathPart.split('/');
+  let previousLower = '';
+  const redacted = segments.map((segment) => {
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    })();
+
+    let replacement = segment;
+    if (decoded.includes('@') && /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(decoded)) {
+      replacement = '[REDACTED_EMAIL]';
+    } else if (JWT_SEGMENT_PATTERN.test(decoded)) {
+      replacement = '[REDACTED_JWT]';
+    } else if (TOKEN_PATH_PREFIXES.has(previousLower) && OPAQUE_TOKEN_PATTERN.test(decoded)) {
+      replacement = '[REDACTED_TOKEN]';
+    } else if (
+      PERSONAL_ID_PATH_PREFIXES.has(previousLower) &&
+      (UUID_SEGMENT_PATTERN.test(decoded) || LONG_HEX_PATTERN.test(decoded))
+    ) {
+      replacement = '[REDACTED_ID]';
+    }
+
+    previousLower = decoded.toLowerCase();
+    return replacement;
+  });
+  return redacted.join('/');
+}
+
 /**
- * Redacts values of common sensitive query parameters (tokens, keys, passwords, signatures)
- * using pure string operations so @sitelens/shared stays free of Node/DOM globals.
+ * Redacts sensitive query parameters, nested redirect_uri params, OAuth fragments,
+ * and token/email/identifier path segments using pure string operations.
  */
 export function redactSensitiveUrl(rawUrl: string): string {
+  if (!rawUrl) {
+    return rawUrl;
+  }
+
   const hashIndex = rawUrl.indexOf('#');
   const withoutHash = hashIndex === -1 ? rawUrl : rawUrl.slice(0, hashIndex);
-  const hashSuffix = hashIndex === -1 ? '' : rawUrl.slice(hashIndex);
+  const rawHash = hashIndex === -1 ? '' : rawUrl.slice(hashIndex + 1);
 
   const queryIndex = withoutHash.indexOf('?');
-  if (queryIndex === -1) {
-    return rawUrl;
+  const baseWithoutQuery = queryIndex === -1 ? withoutHash : withoutHash.slice(0, queryIndex);
+  const rawQuery = queryIndex === -1 ? '' : withoutHash.slice(queryIndex + 1);
+
+  let redactedBase = baseWithoutQuery;
+  const schemeEnd = baseWithoutQuery.indexOf('://');
+  if (schemeEnd !== -1) {
+    const authorityEnd = baseWithoutQuery.indexOf('/', schemeEnd + 3);
+    if (authorityEnd !== -1) {
+      const origin = baseWithoutQuery.slice(0, authorityEnd);
+      const pathPart = baseWithoutQuery.slice(authorityEnd);
+      redactedBase = `${origin}${redactPathSegments(pathPart)}`;
+    }
+  } else if (baseWithoutQuery.startsWith('/')) {
+    redactedBase = redactPathSegments(baseWithoutQuery);
   }
 
-  const base = withoutHash.slice(0, queryIndex);
-  const query = withoutHash.slice(queryIndex + 1);
-  if (!query) {
-    return rawUrl;
+  const redactedQuery = rawQuery
+    ? `?${redactKeyValuePairs(rawQuery)}`
+    : queryIndex !== -1
+      ? '?'
+      : '';
+  const redactedHash =
+    hashIndex === -1
+      ? ''
+      : rawHash.includes('=')
+        ? `#${redactKeyValuePairs(rawHash)}`
+        : `#${rawHash}`;
+
+  return `${redactedBase}${redactedQuery}${redactedHash}`;
+}
+
+function stripAnsiEscapes(value: string): string {
+  // Remove terminal ANSI color sequences (e.g. ESC[2m ... ESC[22m) emitted by Playwright logs.
+  let out = '';
+  let i = 0;
+  while (i < value.length) {
+    if (value.charCodeAt(i) === 0x1b && value[i + 1] === '[') {
+      let j = i + 2;
+      while (j < value.length && value.charCodeAt(j) >= 0x30 && value.charCodeAt(j) <= 0x3f) {
+        j += 1;
+      }
+      while (j < value.length && value.charCodeAt(j) >= 0x20 && value.charCodeAt(j) <= 0x2f) {
+        j += 1;
+      }
+      i = j < value.length ? j + 1 : j;
+      continue;
+    }
+    out += value[i]!;
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * Sanitizes free-text evidence (Playwright error strings, console logs, exception messages,
+ * stack snippets) by stripping ANSI codes and redacting embedded URLs, bearer/basic credentials,
+ * JWTs, emails, and cookie pairs.
+ */
+export function sanitizeEvidenceText(rawText: string): string {
+  if (!rawText) {
+    return rawText;
   }
 
-  const redactedPairs = query.split('&').map((pair) => {
-    const eqIndex = pair.indexOf('=');
-    if (eqIndex === -1) {
-      return pair;
-    }
-    const rawKey = pair.slice(0, eqIndex);
-    let decodedKey: string;
-    try {
-      decodedKey = decodeURIComponent(rawKey.replace(/\+/g, ' '));
-    } catch {
-      decodedKey = rawKey;
-    }
-    if (SENSITIVE_PARAM_PATTERN.test(decodedKey)) {
-      return `${rawKey}=[REDACTED]`;
-    }
-    return pair;
-  });
+  let sanitized = stripAnsiEscapes(rawText).replace(/https?:\/\/[^\s"'<>)\]]+/gi, (match) =>
+    redactSensitiveUrl(match),
+  );
+  sanitized = sanitized.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [REDACTED]');
+  sanitized = sanitized.replace(
+    /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g,
+    '[REDACTED_JWT]',
+  );
+  sanitized = sanitized.replace(
+    /\b(authorization|cookie|set-cookie)\s*([:=])\s*[^\r\n;]+/gi,
+    '$1$2 [REDACTED]',
+  );
+  sanitized = sanitized.replace(EMAIL_PATTERN, '[REDACTED_EMAIL]');
+  return sanitized;
+}
 
-  return `${base}?${redactedPairs.join('&')}${hashSuffix}`;
+export function sanitizeEvidenceRecord(
+  evidence: Record<string, unknown>,
+  depth = 0,
+): Record<string, unknown> {
+  if (depth > 4) {
+    return { truncated: true };
+  }
+  const output: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(evidence)) {
+    if (SENSITIVE_PARAM_PATTERN.test(key) && key !== 'isConfirmedSiteDefect') {
+      output[key] = '[REDACTED]';
+    } else if (typeof value === 'string') {
+      output[key] = sanitizeEvidenceText(value);
+    } else if (Array.isArray(value)) {
+      output[key] = value.map((item) => {
+        if (typeof item === 'string') return sanitizeEvidenceText(item);
+        if (item && typeof item === 'object') {
+          return sanitizeEvidenceRecord(item as Record<string, unknown>, depth + 1);
+        }
+        return item;
+      });
+    } else if (value && typeof value === 'object') {
+      output[key] = sanitizeEvidenceRecord(value as Record<string, unknown>, depth + 1);
+    } else {
+      output[key] = value;
+    }
+  }
+  return output;
 }
 
 export function stripWwwPrefix(hostname: string): string {

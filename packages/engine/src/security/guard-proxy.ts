@@ -19,10 +19,13 @@ import { resolveAndValidateHost, type DnsLookupFn } from './ip-check.js';
 export interface PolicyBlockEvent {
   reasonCode: string;
   message: string;
+  sourceUrl?: string;
   affectedUrl: string;
   layer: 'proxy' | 'browser_guard';
   severity: 'info' | 'medium' | 'high';
   timestamp: string;
+  isTopLevel?: boolean;
+  method?: string;
 }
 
 export interface GuardProxyOptions {

@@ -22,6 +22,13 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 - Enforceable two-layer network safety boundary: authenticated per-run local HTTP/CONNECT guard proxy (`--proxy-bypass-list=<-loopback>`, `--host-resolver-rules`, pinned-IP DNS anti-rebinding, IPv4/IPv6 non-public blocking, byte cap) + isolated Playwright browser context (manual redirect-hop re-validation, `GET`/`HEAD`/`OPTIONS` only, WebSockets/downloads/popups/service workers blocked).
 - Real-world error classification (`access_restricted`, `rate_limited`, `policy_blocked`, DNS/TLS/timeout/redirect-loop), bounded 2s post-load observation window, and sensitive query-param redaction.
 
+## Phase 2A.1 — Accuracy, Reliability & False-Positive Prevention _(Current)_
+
+- 4-tier finding classification (`detected_issue`, `potential_issue`, `scan_limitation`, `informational`, plus `legacy_unclassified`) alongside technical categories.
+- Deterministic correlation and grouping of scanner-induced events (blocked redirects + `ERR_BLOCKED_BY_CLIENT`, aborted scripts after blocked navigation, blocked `POST` → `"Failed to fetch"` exceptions).
+- Page inspection coverage model (`full`, `partial`, `blocked`, `unusable`, `legacy_unknown`), multi-signal suspected anti-bot challenge detection, and zero-dep PNG pixel uniformity checks.
+- Expanded privacy sanitization (OAuth fragments, token/email/ID path segments, free-text emails/JWTs/Bearer/cookies, ANSI stripping).
+
 ## Phase 2B — Full-Site Crawling & Broken-Link Detection
 
 - Same-origin bounded page crawling and broken-link traversal reusing Phase 2A's centralized network safety policy.

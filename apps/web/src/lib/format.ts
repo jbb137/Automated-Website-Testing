@@ -1,4 +1,11 @@
-import type { FindingCategory, FindingSeverity, RunRecord, RunSummary } from '@sitelens/shared';
+import type {
+  FindingCategory,
+  FindingClassification,
+  FindingSeverity,
+  InspectionCoverage,
+  RunRecord,
+  RunSummary,
+} from '@sitelens/shared';
 
 export function formatDuration(ms: number | null): string {
   if (ms === null) {
@@ -58,6 +65,48 @@ export function categoryLabel(category: FindingCategory): string {
       return 'Rate Limited';
     case 'policy_blocked':
       return 'Policy Blocked';
+  }
+}
+
+export function classificationMeta(classification: FindingClassification): {
+  label: string;
+  className: string;
+} {
+  switch (classification) {
+    case 'detected_issue':
+      return { label: 'Detected Issue', className: 'bg-rose-50 text-rose-800 ring-rose-200' };
+    case 'potential_issue':
+      return {
+        label: 'Needs Verification',
+        className: 'bg-amber-50 text-amber-800 ring-amber-200',
+      };
+    case 'scan_limitation':
+      return { label: 'Limitation', className: 'bg-sky-50 text-sky-800 ring-sky-200' };
+    case 'informational':
+      return { label: 'Informational', className: 'bg-slate-100 text-slate-700 ring-slate-200' };
+    case 'legacy_unclassified':
+      return { label: 'Legacy', className: 'bg-slate-100 text-slate-600 ring-slate-300' };
+  }
+}
+
+export function coverageMeta(coverage: InspectionCoverage): {
+  label: string;
+  className: string;
+} {
+  switch (coverage) {
+    case 'full':
+      return {
+        label: 'Full Coverage',
+        className: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+      };
+    case 'partial':
+      return { label: 'Partial Coverage', className: 'bg-amber-50 text-amber-800 ring-amber-200' };
+    case 'blocked':
+      return { label: 'Blocked', className: 'bg-sky-50 text-sky-800 ring-sky-200' };
+    case 'unusable':
+      return { label: 'Unusable', className: 'bg-rose-50 text-rose-800 ring-rose-200' };
+    case 'legacy_unknown':
+      return { label: 'Legacy', className: 'bg-slate-100 text-slate-600 ring-slate-200' };
   }
 }
 

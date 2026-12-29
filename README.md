@@ -2,7 +2,7 @@
 
 **SiteLens QA** is a local-first, modular automated website and web application testing platform built with TypeScript, React, Express, and Playwright. It is designed to inspect websites deterministically, capture reproducible evidence (findings + screenshots), and evolve over time into a commercial QA service tool or standalone SaaS platform.
 
-> **Current Stage:** Phase 2A (Safe Single-Page Real-World Website Testing)  
+> **Current Stage:** Phase 2A.1 (Accuracy, Reliability & False-Positive Prevention)  
 > **Two Distinct Modes:**
 >
 > - **Demonstration Mode:** Permanent controlled local fixtures (`/healthy` and `/faulty` on `127.0.0.1:4174`).

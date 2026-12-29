@@ -103,11 +103,8 @@ export function createNetworkFailuresModule(): CheckModule {
 
         context.markNetworkErrorUrl(url);
 
-        // Skip duplicating requests intentionally aborted by our policy-guard layer.
-        if (errorKind === 'policy_blocked' && context.hasPolicyBlockForUrl(url)) {
-          return;
-        }
-
+        // Pass policy_blocked and aborted events into context so correlation.ts can group them
+        // with their root policy event (or keep standalone aborts as potential_issue).
         context.addFinding({
           module: 'network-failures',
           category: 'network_failure',

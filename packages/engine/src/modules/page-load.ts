@@ -38,44 +38,41 @@ export async function runPageLoadCheck(
     const errorName = error instanceof Error ? error.name : 'NavigationError';
     const errorKind = classifyNavigationErrorKind(message, errorName);
 
-    // Avoid duplicating a top-level finding already recorded by policy-guard.
-    const alreadyBlockedByPolicy =
-      errorKind === 'policy_blocked' && context.hasPolicyBlockForUrl(redactedTarget);
+    // Let correlation.ts group ERR_BLOCKED_BY_CLIENT navigation failures with the triggering policy block.
+    const descriptionMap: Record<string, string> = {
+      timeout: `Browser navigation to ${redactedTarget} timed out after ${timeoutMs}ms.`,
+      dns_failure: `DNS lookup failed for ${redactedTarget}. Verify the domain name exists and is reachable.`,
+      tls_error: `TLS certificate verification failed for ${redactedTarget}. SiteLens QA does not bypass invalid certificates.`,
+      redirect_loop: `Navigation to ${redactedTarget} entered a redirect loop and was stopped.`,
+      policy_blocked: `Navigation to ${redactedTarget} was blocked by SiteLens QA's safety policy.`,
+      connection_failure: `Browser navigation to ${redactedTarget} did not complete successfully.`,
+    };
 
-    if (!alreadyBlockedByPolicy) {
-      const descriptionMap: Record<string, string> = {
-        timeout: `Browser navigation to ${redactedTarget} timed out after ${timeoutMs}ms.`,
-        dns_failure: `DNS lookup failed for ${redactedTarget}. Verify the domain name exists and is reachable.`,
-        tls_error: `TLS certificate verification failed for ${redactedTarget}. SiteLens QA does not bypass invalid certificates.`,
-        redirect_loop: `Navigation to ${redactedTarget} entered a redirect loop and was stopped.`,
-        policy_blocked: `Navigation to ${redactedTarget} was blocked by SiteLens QA's safety policy.`,
-        connection_failure: `Browser navigation to ${redactedTarget} did not complete successfully.`,
-      };
-
-      context.addFinding({
-        module: 'page-load',
-        category: 'navigation',
-        severity: errorKind === 'policy_blocked' ? 'medium' : 'critical',
-        title:
-          errorKind === 'tls_error'
-            ? 'TLS certificate verification failed'
-            : errorKind === 'dns_failure'
-              ? 'Domain DNS resolution failed'
-              : errorKind === 'timeout'
-                ? 'Page navigation timed out'
-                : errorKind === 'redirect_loop'
-                  ? 'Redirect loop detected'
+    context.addFinding({
+      module: 'page-load',
+      category: 'navigation',
+      severity: errorKind === 'policy_blocked' ? 'medium' : 'critical',
+      title:
+        errorKind === 'tls_error'
+          ? 'TLS certificate verification failed'
+          : errorKind === 'dns_failure'
+            ? 'Domain DNS resolution failed'
+            : errorKind === 'timeout'
+              ? 'Page navigation timed out'
+              : errorKind === 'redirect_loop'
+                ? 'Redirect loop detected'
+                : errorKind === 'policy_blocked'
+                  ? 'Navigation aborted by safety policy'
                   : 'Page failed to load',
-        description: descriptionMap[errorKind] ?? descriptionMap.connection_failure!,
-        affectedUrl: redactedTarget,
-        evidence: {
-          errorKind,
-          errorName,
-          errorMessage: message.slice(0, 1000),
-          timeoutMs,
-        },
-      });
-    }
+      description: descriptionMap[errorKind] ?? descriptionMap.connection_failure!,
+      affectedUrl: redactedTarget,
+      evidence: {
+        errorKind,
+        errorName,
+        errorMessage: message.slice(0, 1000),
+        timeoutMs,
+      },
+    });
 
     return {
       summary: {

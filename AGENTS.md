@@ -28,9 +28,11 @@ SiteLens QA is a deterministic, local-first automated website QA platform (tempo
 
 ## Security & Operational Rules
 
-- Phase 1–2A supports **two explicit modes**:
+- Phase 1–2A.1 supports **two explicit modes** with 4-tier finding classification (`detected_issue`, `potential_issue`, `scan_limitation`, `informational`, plus `legacy_unclassified`) and deterministic event correlation (`packages/engine/src/correlation.ts`):
   - **Demonstration Mode** (`urlPolicy: "allow_demo_origin"`): `targetId` values from `DEMO_TARGETS` (`"healthy-demo"` | `"faulty-demo"` on `127.0.0.1:4174`).
-  - **Website Scan Mode** (`urlPolicy: "strict_public"`): requires server-verified `authorized: true`, synchronous URL + DNS validation, the authenticated local guard proxy (`packages/engine/src/security/guard-proxy.ts`) with `--proxy-bypass-list=<-loopback>` and `--host-resolver-rules`, pinned-IP connections, redirect-hop re-validation, observational HTTP methods (`GET`/`HEAD`/`OPTIONS`), and request/byte caps. See `docs/NETWORK_SAFETY.md`.
+  - **Website Scan Mode** (`urlPolicy: "strict_public"`): requires server-verified `authorized: true`, synchronous URL + DNS validation, the authenticated local guard proxy (`packages/engine/src/security/guard-proxy.ts`) with `--proxy-bypass-list=<-loopback>` and `--host-resolver-rules`, pinned-IP connections, manual redirect-hop re-validation, observational HTTP methods (`GET`/`HEAD`/`OPTIONS`), and request/byte caps. See `docs/NETWORK_SAFETY.md`.
+- Always sanitize persisted/displayed URLs and free-text evidence via `redactSensitiveUrl`, `sanitizeEvidenceText`, and `sanitizeEvidenceRecord`.
+- Keep `inspectionCoverage` honest: HTTP `200`/`202` alone does not imply meaningful inspection, and legitimately minimal pages must not be flagged defective for sparse screenshots.
 - Never weaken SSRF, proxy, TLS (`ignoreHTTPSErrors: false`), or authorization checks, and never add a general localhost/private-network bypass for Website Scan Mode.
 - Never run automated tests against arbitrary live third-party websites without explicit user approval.
 - Bind dev servers to `127.0.0.1` by default, never `0.0.0.0`.

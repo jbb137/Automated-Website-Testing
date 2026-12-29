@@ -1,15 +1,23 @@
 import { useEffect, useState } from 'react';
 import { CameraOff, Maximize2, X } from 'lucide-react';
-import type { ArtifactMetadata } from '@sitelens/shared';
+import type { ArtifactMetadata, InspectionCoverage, RenderSignals } from '@sitelens/shared';
 import { formatBytes, formatTimestamp } from '../lib/format.js';
 
 interface ScreenshotViewerProps {
   artifact: ArtifactMetadata | null;
   pageTitle: string | null;
   isRunning: boolean;
+  inspectionCoverage?: InspectionCoverage;
+  renderSignals?: RenderSignals | null;
 }
 
-export function ScreenshotViewer({ artifact, pageTitle, isRunning }: ScreenshotViewerProps) {
+export function ScreenshotViewer({
+  artifact,
+  pageTitle,
+  isRunning,
+  inspectionCoverage,
+  renderSignals,
+}: ScreenshotViewerProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [loadFailedUrl, setLoadFailedUrl] = useState<string | null>(null);
 
@@ -93,6 +101,13 @@ export function ScreenshotViewer({ artifact, pageTitle, isRunning }: ScreenshotV
               <span>Captured {formatTimestamp(artifact.capturedAt)}</span>
               <span className="font-mono">{artifact.fileName}</span>
             </div>
+            {renderSignals?.screenshotAssessment === 'minimal_or_blank' &&
+              inspectionCoverage !== 'full' && (
+                <div className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+                  Screenshot shows a minimal, blank, or restricted view captured during an
+                  incomplete inspection — retained as diagnostic evidence.
+                </div>
+              )}
           </div>
         )}
       </div>

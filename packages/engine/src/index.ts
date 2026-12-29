@@ -11,6 +11,13 @@ export {
   type UrlPolicyMode,
 } from './runner.js';
 export { createRunContext, type PendingFindingInput, type RunContext } from './context.js';
+export {
+  correlateAndClassifyRun,
+  type CorrelateRunInput,
+  type CorrelateRunOutput,
+  type PolicyBlockRecord,
+} from './correlation.js';
+export { assessPngScreenshotBuffer, collectRenderSignals } from './modules/render-assessment.js';
 export { createDefaultCheckModules, type CheckModule } from './modules/index.js';
 export type { CapturedScreenshot, ScreenshotCaptureFn } from './modules/screenshot.js';
 export {

@@ -259,6 +259,11 @@ export function ScanLauncher({
             </span>
           </label>
 
+          <p className="text-[11px] text-slate-500">
+            <strong>Privacy note:</strong> Screenshots may capture visible page content and are not
+            automatically scrubbed. Avoid scanning authenticated, personal, or sensitive pages.
+          </p>
+
           <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-xs md:grid-cols-2">
             <div>
               <div className="mb-1 font-semibold text-slate-800">What this scan checks</div>

@@ -16,6 +16,32 @@ export type ExecutionStatus = z.infer<typeof ExecutionStatusSchema>;
 export const SiteOutcomeSchema = z.enum(['passed', 'issues_found', 'inconclusive']);
 export type SiteOutcome = z.infer<typeof SiteOutcomeSchema>;
 
+export const FindingClassificationSchema = z.enum([
+  'detected_issue',
+  'potential_issue',
+  'scan_limitation',
+  'informational',
+  'legacy_unclassified',
+]);
+export type FindingClassification = z.infer<typeof FindingClassificationSchema>;
+
+export const InspectionCoverageSchema = z.enum([
+  'full',
+  'partial',
+  'blocked',
+  'unusable',
+  'legacy_unknown',
+]);
+export type InspectionCoverage = z.infer<typeof InspectionCoverageSchema>;
+
+export const ScreenshotAssessmentSchema = z.enum([
+  'rendered',
+  'minimal_or_blank',
+  'unavailable',
+  'unknown',
+]);
+export type ScreenshotAssessment = z.infer<typeof ScreenshotAssessmentSchema>;
+
 export const FindingModuleSchema = z.enum([
   'page-load',
   'console-errors',
@@ -42,16 +68,29 @@ export type FindingCategory = z.infer<typeof FindingCategorySchema>;
 export const FindingSeveritySchema = z.enum(['critical', 'high', 'medium', 'low', 'info']);
 export type FindingSeverity = z.infer<typeof FindingSeveritySchema>;
 
+export const RelatedEventSchema = z.object({
+  eventType: z.string().min(1),
+  summary: z.string().min(1),
+  affectedUrl: z.string().min(1),
+  timestamp: z.string().datetime(),
+  evidence: z.record(z.string(), z.unknown()).default({}),
+});
+export type RelatedEvent = z.infer<typeof RelatedEventSchema>;
+
 export const FindingSchema = z.object({
   id: UuidSchema,
   runId: UuidSchema,
   module: FindingModuleSchema,
   category: FindingCategorySchema,
+  classification: FindingClassificationSchema.default('legacy_unclassified'),
   severity: FindingSeveritySchema,
   title: z.string().min(1),
   description: z.string().min(1),
   affectedUrl: z.string().min(1),
   evidence: z.record(z.string(), z.unknown()),
+  groupingReason: z.string().nullable().default(null),
+  relatedEvents: z.array(RelatedEventSchema).default([]),
+  isConfirmedSiteDefect: z.boolean().default(false),
   timestamp: z.string().datetime(),
   screenshotArtifactId: UuidSchema.nullable(),
 });
@@ -109,6 +148,23 @@ export const PageLoadSummarySchema = z.object({
 });
 export type PageLoadSummary = z.infer<typeof PageLoadSummarySchema>;
 
+export const RenderSignalsSchema = z.object({
+  textLength: z.number().int().nonnegative(),
+  visibleElementCount: z.number().int().nonnegative(),
+  hasBodyContent: z.boolean(),
+  suspectedChallengeSignals: z.array(z.string()).default([]),
+  screenshotAssessment: ScreenshotAssessmentSchema.default('unknown'),
+});
+export type RenderSignals = z.infer<typeof RenderSignalsSchema>;
+
+export const ClassificationCountsSchema = z.object({
+  detectedIssues: z.number().int().nonnegative(),
+  potentialIssues: z.number().int().nonnegative(),
+  scanLimitations: z.number().int().nonnegative(),
+  informational: z.number().int().nonnegative(),
+});
+export type ClassificationCounts = z.infer<typeof ClassificationCountsSchema>;
+
 export const SeverityCountsSchema = z.object({
   critical: z.number().int().nonnegative(),
   high: z.number().int().nonnegative(),
@@ -135,6 +191,9 @@ export const RunRecordSchema = z.object({
   authorizationConfirmed: z.boolean().default(false),
   executionStatus: ExecutionStatusSchema,
   siteOutcome: SiteOutcomeSchema.nullable(),
+  inspectionCoverage: InspectionCoverageSchema.default('legacy_unknown'),
+  coverageSummary: z.string().nullable().default(null),
+  renderSignals: RenderSignalsSchema.nullable().default(null),
   currentStep: z.string().min(1),
   createdAt: z.string().datetime(),
   startedAt: z.string().datetime().nullable(),
@@ -146,6 +205,7 @@ export const RunRecordSchema = z.object({
   limitations: z.array(ScanLimitationSchema).default([]),
   findings: z.array(FindingSchema),
   findingCount: z.number().int().nonnegative(),
+  classificationCounts: ClassificationCountsSchema.nullable().default(null),
   severityCounts: SeverityCountsSchema,
   artifacts: z.array(ArtifactMetadataSchema),
   engineError: EngineErrorSchema.nullable(),
@@ -161,12 +221,14 @@ export const RunSummarySchema = z.object({
   isControlledFixture: z.boolean().default(true),
   executionStatus: ExecutionStatusSchema,
   siteOutcome: SiteOutcomeSchema.nullable(),
+  inspectionCoverage: InspectionCoverageSchema.default('legacy_unknown'),
   createdAt: z.string().datetime(),
   completedAt: z.string().datetime().nullable(),
   totalDurationMs: z.number().nonnegative().nullable(),
   httpStatus: z.number().int().min(100).max(599).nullable(),
   pageTitle: z.string().nullable(),
   findingCount: z.number().int().nonnegative(),
+  classificationCounts: ClassificationCountsSchema.nullable().default(null),
   severityCounts: SeverityCountsSchema,
   limitationCount: z.number().int().nonnegative().default(0),
   hasScreenshot: z.boolean(),
@@ -243,10 +305,32 @@ export function emptySeverityCounts(): SeverityCounts {
   };
 }
 
+export function emptyClassificationCounts(): ClassificationCounts {
+  return {
+    detectedIssues: 0,
+    potentialIssues: 0,
+    scanLimitations: 0,
+    informational: 0,
+  };
+}
+
 export function countSeverities(findings: readonly Pick<Finding, 'severity'>[]): SeverityCounts {
   const counts = emptySeverityCounts();
   for (const finding of findings) {
     counts[finding.severity] += 1;
+  }
+  return counts;
+}
+
+export function countClassifications(
+  findings: readonly Pick<Finding, 'classification'>[],
+): ClassificationCounts {
+  const counts = emptyClassificationCounts();
+  for (const finding of findings) {
+    if (finding.classification === 'detected_issue') counts.detectedIssues += 1;
+    else if (finding.classification === 'potential_issue') counts.potentialIssues += 1;
+    else if (finding.classification === 'scan_limitation') counts.scanLimitations += 1;
+    else if (finding.classification === 'informational') counts.informational += 1;
   }
   return counts;
 }
@@ -261,12 +345,14 @@ export function toRunSummary(run: RunRecord): RunSummary {
     isControlledFixture: run.isControlledFixture,
     executionStatus: run.executionStatus,
     siteOutcome: run.siteOutcome,
+    inspectionCoverage: run.inspectionCoverage,
     createdAt: run.createdAt,
     completedAt: run.completedAt,
     totalDurationMs: run.totalDurationMs,
     httpStatus: run.page.httpStatus,
     pageTitle: run.page.pageTitle,
     findingCount: run.findingCount,
+    classificationCounts: run.classificationCounts,
     severityCounts: run.severityCounts,
     limitationCount: run.limitations.length,
     hasScreenshot: run.artifacts.some((artifact) => artifact.kind === 'screenshot'),

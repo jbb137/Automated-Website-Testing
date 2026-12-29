@@ -106,9 +106,11 @@ export async function attachBrowserSecurityGuards(
     route: Route,
     reasonCode: string,
     message: string,
+    sourceUrl: string,
     affectedUrl: string,
     severity: 'info' | 'medium' | 'high',
     isTopLevel: boolean,
+    method?: string,
   ): Promise<void> => {
     if (isTopLevel) {
       topLevelPolicyBlocked = true;
@@ -116,10 +118,13 @@ export async function attachBrowserSecurityGuards(
     options.onPolicyBlock({
       reasonCode,
       message,
+      sourceUrl: redactSensitiveUrl(sourceUrl),
       affectedUrl: redactSensitiveUrl(affectedUrl),
       layer: 'browser_guard',
       severity,
       timestamp: new Date().toISOString(),
+      isTopLevel,
+      ...(method ? { method } : {}),
     });
     await route.abort('blockedbyclient');
   };
@@ -137,6 +142,7 @@ export async function attachBrowserSecurityGuards(
           route,
           'URL_SCHEME_DISALLOWED',
           'Top-level navigation to data:/blob: URLs is blocked.',
+          rawUrl.slice(0, 120),
           rawUrl.slice(0, 120),
           'high',
           true,
@@ -156,6 +162,7 @@ export async function attachBrowserSecurityGuards(
         'URL_INVALID',
         'Blocked malformed outgoing request URL.',
         rawUrl,
+        rawUrl,
         'medium',
         isTopLevelNavigation,
       );
@@ -167,6 +174,7 @@ export async function attachBrowserSecurityGuards(
         route,
         'URL_SCHEME_DISALLOWED',
         `Blocked disallowed URL scheme "${parsed.protocol}".`,
+        rawUrl,
         rawUrl,
         'high',
         isTopLevelNavigation,
@@ -185,8 +193,10 @@ export async function attachBrowserSecurityGuards(
         'METHOD_DISALLOWED',
         `Observational scan blocked outgoing HTTP ${method} request.`,
         rawUrl,
+        rawUrl,
         'info',
         isTopLevelNavigation,
+        method,
       );
       return;
     }
@@ -205,8 +215,10 @@ export async function attachBrowserSecurityGuards(
         'REQUEST_LIMIT_EXCEEDED',
         `Exceeded maximum outgoing request limit (${limits.maxRequests}).`,
         rawUrl,
+        rawUrl,
         'info',
         isTopLevelNavigation,
+        method,
       );
       return;
     }
@@ -223,8 +235,10 @@ export async function attachBrowserSecurityGuards(
         validation.code,
         validation.reason,
         rawUrl,
+        rawUrl,
         validation.code.startsWith('DNS_') ? 'medium' : 'high',
         isTopLevelNavigation,
+        method,
       );
       return;
     }
@@ -235,8 +249,10 @@ export async function attachBrowserSecurityGuards(
         'REDIRECT_OUT_OF_SCOPE',
         `Blocked top-level navigation outside authorized host scope (${initialHostname} -> ${parsed.hostname}).`,
         rawUrl,
+        rawUrl,
         'medium',
         true,
+        method,
       );
       return;
     }
@@ -269,6 +285,7 @@ export async function attachBrowserSecurityGuards(
             route,
             'REDIRECT_INVALID',
             `Blocked malformed redirect target from ${redactSensitiveUrl(currentUrl)}.`,
+            rawUrl,
             currentUrl,
             'medium',
             true,
@@ -286,6 +303,7 @@ export async function attachBrowserSecurityGuards(
             route,
             'REDIRECT_LOOP',
             `Stopped redirect loop targeting ${redactedTo}.`,
+            rawUrl,
             nextUrlString,
             'medium',
             true,
@@ -303,6 +321,7 @@ export async function attachBrowserSecurityGuards(
             route,
             'REDIRECT_LIMIT_EXCEEDED',
             `Stopped after exceeding maximum redirect count (${limits.maxRedirects}).`,
+            rawUrl,
             nextUrlString,
             'medium',
             true,
@@ -316,6 +335,7 @@ export async function attachBrowserSecurityGuards(
             route,
             'REDIRECT_OUT_OF_SCOPE',
             `Blocked redirect outside authorized host scope (${initialHostname} -> ${nextUrl.hostname}).`,
+            rawUrl,
             nextUrlString,
             'medium',
             true,
@@ -334,6 +354,7 @@ export async function attachBrowserSecurityGuards(
             route,
             nextValidation.code,
             `Blocked unsafe redirect target: ${nextValidation.reason}`,
+            rawUrl,
             nextUrlString,
             'high',
             true,
@@ -354,6 +375,7 @@ export async function attachBrowserSecurityGuards(
             route,
             'REQUEST_LIMIT_EXCEEDED',
             `Exceeded maximum outgoing request limit (${limits.maxRequests}).`,
+            rawUrl,
             nextUrlString,
             'info',
             true,
@@ -377,10 +399,12 @@ export async function attachBrowserSecurityGuards(
       options.onPolicyBlock({
         reasonCode: 'NAVIGATION_FETCH_ERROR',
         message: `Top-level request failed before completion: ${message.slice(0, 300)}`,
+        sourceUrl: redactSensitiveUrl(rawUrl),
         affectedUrl: redactSensitiveUrl(rawUrl),
         layer: 'browser_guard',
         severity: 'medium',
         timestamp: new Date().toISOString(),
+        isTopLevel: true,
       });
     }
   });

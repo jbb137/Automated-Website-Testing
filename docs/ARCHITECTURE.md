@@ -71,20 +71,39 @@ flowchart LR
 - Polls `GET /api/runs/:runId` every `750ms` while a run is `queued` or `running`, stopping immediately on terminal state.
 - Future features are displayed explicitly as disabled **Planned** navigation items.
 
-## Outcome State Model
+## Outcome & 4-Tier Classification Model (Phase 2A.1)
 
-Two orthogonal fields prevent engine crashes from masquerading as passing or failing websites:
+Three orthogonal fields prevent engine errors, scanner-induced blocks, and incomplete pages from masquerading as website defects:
 
-| Field             | Allowed Values                                   | Meaning                                             |
-| ----------------- | ------------------------------------------------ | --------------------------------------------------- |
-| `executionStatus` | `queued`, `running`, `completed`, `engine_error` | Status of the testing engine itself                 |
-| `siteOutcome`     | `null`, `passed`, `issues_found`, `inconclusive` | Result for the tested page (only set once terminal) |
+| Field                | Allowed Values                                             | Meaning                                              |
+| -------------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
+| `executionStatus`    | `queued`, `running`, `completed`, `engine_error`           | Status of the testing engine itself                  |
+| `siteOutcome`        | `null`, `passed`, `issues_found`, `inconclusive`           | Overall inspection outcome (only set once terminal)  |
+| `inspectionCoverage` | `full`, `partial`, `blocked`, `unusable`, `legacy_unknown` | Whether the intended page was meaningfully inspected |
 
-Rules:
+Every finding also carries a complementary **`classification`** alongside its technical `category`:
 
-- `engine_error` always has `siteOutcome: null` (or never `"passed"`).
-- If navigation failed or screenshot capture failed (`evidence_error`), `siteOutcome` is `"inconclusive"` (never `"passed"`).
-- `siteOutcome` is `"passed"` **only** when `executionStatus === "completed"`, navigation succeeded, screenshot evidence exists, and `findings.length === 0`.
+- **`detected_issue`** — Directly observed defect not attributable to scanner restrictions (counts toward the primary website issue count).
+- **`potential_issue`** — Observed error with uncertain cause/impact (e.g., `"Failed to fetch"` after a blocked `POST`, or standalone `ERR_ABORTED`). Does **not** inflate confirmed defects.
+- **`scan_limitation`** — Condition limiting coverage (auth redirect, suspected anti-bot challenge, HTTP `401`/`403`/`429`, blocked top-level navigation, request/byte/time caps, incomplete render).
+- **`informational`** — Normal redirects, expected behavior, or non-critical blocked analytics/WebSocket requests.
+- **`legacy_unclassified`** — Applied **only** to pre-2A.1 saved JSON records so older results are labeled `Legacy` rather than reclassified retroactively.
+
+### Deterministic Correlation (`packages/engine/src/correlation.ts`)
+
+1. Records **both** requested `sourceUrl` and blocked `affectedUrl` on policy-blocked redirects/requests so Chromium's `ERR_BLOCKED_BY_CLIENT` and `page-load` errors attach cleanly under `relatedEvents[]` with a `groupingReason`.
+2. Groups `ERR_ABORTED` requests triggered during/after a top-level policy block under that limitation; standalone `ERR_ABORTED` stays visible as `potential_issue`.
+3. Reclassifies `"Failed to fetch"` / `NetworkError` / `Load failed` exceptions occurring **after** a blocked `POST`/fetch as `potential_issue` (`low`, linked to the blocked request). Unrelated genuine JS errors and HTTP `404`/`5xx` responses always stay `detected_issue`.
+4. Uses multi-signal suspected challenge detection (never domain names, never HTTP `202` alone) plus pure Node `zlib` PNG pixel uniformity checks (`render-assessment.ts`, never flagging legitimately minimal pages as defective).
+5. Non-critical blocked `POST`/WebSocket requests on a healthy rendered page become `informational` without invalidating the inspection.
+
+### Legacy Outcome Rules
+
+- `engine_error` always has `siteOutcome: null` (never `"passed"`).
+- `inspectionCoverage === "unusable"` or unreachable navigation (`httpStatus === null && !navigationSucceeded`) → `siteOutcome: "inconclusive"`.
+- `detectedIssues > 0` → `siteOutcome: "issues_found"` (even alongside limitations).
+- `detectedIssues === 0` and (`potentialIssues > 0` or `inspectionCoverage` is `blocked`/`partial`) → `siteOutcome: "inconclusive"`.
+- `siteOutcome` is `"passed"` **only** when `executionStatus === "completed"`, `inspectionCoverage === "full"`, and both `detectedIssues === 0` and `potentialIssues === 0`.
 
 ## Deterministic Severity Rubric
 

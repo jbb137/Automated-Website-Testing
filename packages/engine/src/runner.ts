@@ -2,19 +2,26 @@ import { randomUUID } from 'node:crypto';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import {
   DEFAULT_EXTERNAL_SCAN_LIMITS,
+  countClassifications,
   redactSensitiveUrl,
+  sanitizeEvidenceText,
+  type ClassificationCounts,
   type EngineError,
   type ExecutionStatus,
   type Finding,
+  type InspectionCoverage,
   type PageLoadSummary,
   type RedirectHop,
+  type RenderSignals,
   type ScanLimitation,
   type ScanLimitsSnapshot,
   type SiteOutcome,
 } from '@sitelens/shared';
 import { createRunContext } from './context.js';
+import { correlateAndClassifyRun } from './correlation.js';
 import { createDefaultCheckModules, type CheckModule } from './modules/index.js';
 import { runPageLoadCheck } from './modules/page-load.js';
+import { collectRenderSignals } from './modules/render-assessment.js';
 import {
   captureScreenshotEvidence,
   type CapturedScreenshot,
@@ -61,6 +68,9 @@ export interface EngineRunResult {
   runId: string;
   executionStatus: ExecutionStatus;
   siteOutcome: SiteOutcome | null;
+  inspectionCoverage: InspectionCoverage;
+  coverageSummary: string;
+  renderSignals: RenderSignals | null;
   startedAt: string;
   completedAt: string;
   totalDurationMs: number;
@@ -69,6 +79,7 @@ export interface EngineRunResult {
   scanLimits: ScanLimitsSnapshot;
   limitations: ScanLimitation[];
   findings: Finding[];
+  classificationCounts: ClassificationCounts;
   screenshot: CapturedScreenshot | null;
   engineError: EngineError | null;
 }
@@ -92,7 +103,7 @@ async function safeClose(label: string, closeFn: () => Promise<void>): Promise<v
     await closeFn();
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[engine] Warning while closing ${label}: ${message}`);
+    console.warn(`[engine] Warning while closing ${label}: ${sanitizeEvidenceText(message)}`);
   }
 }
 
@@ -156,24 +167,43 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       context.addPolicyBlockEvent({
         reasonCode: preflight.code,
         message: preflight.reason,
+        sourceUrl: input.targetUrl,
         affectedUrl: input.targetUrl,
         layer: 'browser_guard',
         severity: preflight.code.startsWith('DNS_') ? 'medium' : 'high',
         timestamp: new Date().toISOString(),
+        isTopLevel: true,
+      });
+      const correlated = correlateAndClassifyRun({
+        findings: context.findings,
+        policyEvents: context.policyEvents,
+        renderSignals: null,
+        httpStatus: null,
+        navigationSucceeded: false,
+        hasScreenshot: false,
+        topLevelPolicyBlocked: true,
+        requestLimitReached: false,
+        byteLimitReached: false,
+        restrictedOrRateLimited: false,
+        isStrictPublic: true,
       });
       const completedAtMs = Date.now();
       return {
         runId,
         executionStatus: 'completed',
-        siteOutcome: 'inconclusive',
+        siteOutcome: correlated.siteOutcome,
+        inspectionCoverage: correlated.inspectionCoverage,
+        coverageSummary: correlated.coverageSummary,
+        renderSignals: null,
         startedAt,
         completedAt: new Date(completedAtMs).toISOString(),
         totalDurationMs: completedAtMs - startedAtMs,
         page: emptyPageSummary(input.targetUrl),
         redirectChain: [],
         scanLimits: limits,
-        limitations: context.limitations,
-        findings: context.findings,
+        limitations: [...context.limitations, ...correlated.additionalLimitations],
+        findings: correlated.findings,
+        classificationCounts: correlated.classificationCounts,
         screenshot: null,
         engineError: null,
       };
@@ -186,15 +216,17 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
     browserContext: BrowserContext | null;
     page: Page | null;
     browserGuardState: BrowserGuardState | null;
+    screenshot: CapturedScreenshot | null;
   } = {
     guardProxy: null,
     browser: null,
     browserContext: null,
     page: null,
     browserGuardState: null,
+    screenshot: null,
   };
   let pageSummary = emptyPageSummary(input.targetUrl);
-  let screenshot: CapturedScreenshot | null = null;
+  let renderSignals: RenderSignals | null = null;
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
   let abortListener: (() => void) | null = null;
 
@@ -297,22 +329,27 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       redirectCount: context.redirectChain.length,
     };
 
-    input.onStep?.('Collecting check findings');
+    input.onStep?.('Collecting and correlating findings');
     for (const checkModule of modules) {
       checkModule.finalize(context);
     }
 
     input.onStep?.('Capturing viewport screenshot evidence');
-    screenshot = await captureScreenshotEvidence(resources.page, context, {
+    resources.screenshot = await captureScreenshotEvidence(resources.page, context, {
       width: viewport.width,
       height: viewport.height,
       timeoutMs: screenshotTimeoutMs,
       captureFn: input.captureScreenshot,
     });
 
-    if (screenshot) {
-      context.attachScreenshotToFindings(screenshot.id);
+    if (resources.screenshot) {
+      context.attachScreenshotToFindings(resources.screenshot.id);
     }
+
+    renderSignals = await collectRenderSignals(
+      resources.page,
+      resources.screenshot?.buffer ?? null,
+    );
   };
 
   try {
@@ -341,37 +378,43 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
     await Promise.race(racePromises);
 
     const completedAtMs = Date.now();
-    const hasScreenshotEvidence = screenshot !== null;
     const proxyStats = resources.guardProxy?.getStats();
-    const hitLimitOrBlock =
-      Boolean(proxyStats?.byteLimitReached) ||
-      Boolean(proxyStats?.requestLimitReached) ||
-      Boolean(resources.browserGuardState?.hasRequestLimitReached()) ||
-      Boolean(resources.browserGuardState?.hasTopLevelPolicyBlock()) ||
-      context.hasRestrictedOrRateLimited();
+    const correlated = correlateAndClassifyRun({
+      findings: context.findings,
+      policyEvents: context.policyEvents,
+      renderSignals,
+      httpStatus: pageSummary.httpStatus,
+      navigationSucceeded: pageSummary.navigationSucceeded,
+      hasScreenshot: resources.screenshot !== null,
+      topLevelPolicyBlocked: Boolean(resources.browserGuardState?.hasTopLevelPolicyBlock()),
+      requestLimitReached:
+        Boolean(proxyStats?.requestLimitReached) ||
+        Boolean(resources.browserGuardState?.hasRequestLimitReached()),
+      byteLimitReached: Boolean(proxyStats?.byteLimitReached),
+      restrictedOrRateLimited: context.hasRestrictedOrRateLimited(),
+      isStrictPublic,
+    });
 
-    const defectFindings = context.findings.filter(
-      (finding) =>
-        finding.category !== 'policy_blocked' &&
-        finding.category !== 'access_restricted' &&
-        finding.category !== 'rate_limited',
-    );
+    if (resources.screenshot) {
+      const screenshotId = resources.screenshot.id;
+      for (const finding of correlated.findings) {
+        if (finding.module !== 'screenshot') {
+          finding.screenshotArtifactId = screenshotId;
+        }
+      }
+    }
 
-    let siteOutcome: SiteOutcome;
-    if (!pageSummary.navigationSucceeded || !hasScreenshotEvidence) {
-      siteOutcome = 'inconclusive';
-    } else if (defectFindings.length > 0) {
-      siteOutcome = 'issues_found';
-    } else if (hitLimitOrBlock) {
-      siteOutcome = 'inconclusive';
-    } else {
-      siteOutcome = 'passed';
+    for (const extra of correlated.additionalLimitations) {
+      context.addLimitation(extra);
     }
 
     return {
       runId,
       executionStatus: 'completed',
-      siteOutcome,
+      siteOutcome: correlated.siteOutcome,
+      inspectionCoverage: correlated.inspectionCoverage,
+      coverageSummary: correlated.coverageSummary,
+      renderSignals,
       startedAt,
       completedAt: new Date(completedAtMs).toISOString(),
       totalDurationMs: completedAtMs - startedAtMs,
@@ -379,13 +422,14 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       redirectChain: context.redirectChain,
       scanLimits: limits,
       limitations: context.limitations,
-      findings: context.findings,
-      screenshot,
+      findings: correlated.findings,
+      classificationCounts: correlated.classificationCounts,
+      screenshot: resources.screenshot,
       engineError: null,
     };
   } catch (error: unknown) {
     const completedAtMs = Date.now();
-    const message = error instanceof Error ? error.message : String(error);
+    const message = sanitizeEvidenceText(error instanceof Error ? error.message : String(error));
     const code =
       error instanceof RunTimeoutError
         ? 'RUN_TIMEOUT'
@@ -393,10 +437,30 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
           ? 'RUN_CANCELLED'
           : 'ENGINE_EXECUTION_ERROR';
 
+    // Any findings collected prior to cancellation/timeout remain preserved with conservative classification.
+    const partialFindings: Finding[] = context.findings.map((f) => ({
+      ...f,
+      classification:
+        f.category === 'policy_blocked'
+          ? 'scan_limitation'
+          : f.classification === 'legacy_unclassified'
+            ? 'potential_issue'
+            : f.classification,
+      isConfirmedSiteDefect: false,
+    }));
+
     return {
       runId,
       executionStatus: 'engine_error',
       siteOutcome: null,
+      inspectionCoverage: 'unusable',
+      coverageSummary:
+        code === 'RUN_CANCELLED'
+          ? 'Scan was cancelled before completing inspection.'
+          : code === 'RUN_TIMEOUT'
+            ? 'Scan timed out before completing inspection.'
+            : 'Testing engine stopped due to an internal error.',
+      renderSignals,
       startedAt,
       completedAt: new Date(completedAtMs).toISOString(),
       totalDurationMs: completedAtMs - startedAtMs,
@@ -404,7 +468,8 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       redirectChain: context.redirectChain,
       scanLimits: limits,
       limitations: context.limitations,
-      findings: context.findings,
+      findings: partialFindings,
+      classificationCounts: countClassifications(partialFindings),
       screenshot: null,
       engineError: {
         code,

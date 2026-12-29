@@ -6,7 +6,7 @@ import {
   type ScanLimitsSnapshot,
 } from '@sitelens/shared';
 
-export const API_VERSION = '0.2.0-phase2a';
+export const API_VERSION = '0.2.1-phase2a1';
 
 export interface ApiConfig {
   host: string;

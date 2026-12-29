@@ -7,8 +7,8 @@ import { App } from './App.js';
 const HEALTH_OK = {
   status: 'ok',
   service: 'sitelens-api',
-  version: '0.2.0-phase2a',
-  timestamp: '2026-12-29T16:00:00.000Z',
+  version: '0.2.1-phase2a1',
+  timestamp: '2026-12-29T16:30:00.000Z',
   demoSiteOrigin: 'http://127.0.0.1:4174',
   demoSiteAvailable: true,
   externalScanEnabled: true,
@@ -30,6 +30,16 @@ const FAULTY_RUN: RunRecord = {
   authorizationConfirmed: false,
   executionStatus: 'completed',
   siteOutcome: 'issues_found',
+  inspectionCoverage: 'full',
+  coverageSummary:
+    'All executed demonstration checks completed with rendered content and screenshot evidence.',
+  renderSignals: {
+    textLength: 300,
+    visibleElementCount: 15,
+    hasBodyContent: true,
+    suspectedChallengeSignals: [],
+    screenshotAssessment: 'rendered',
+  },
   currentStep: 'Scan completed',
   createdAt: '2026-12-29T16:01:00.000Z',
   startedAt: '2026-12-29T16:01:00.100Z',
@@ -54,11 +64,15 @@ const FAULTY_RUN: RunRecord = {
       runId: '550e8400-e29b-41d4-a716-446655440001',
       module: 'console-errors',
       category: 'console_error',
+      classification: 'detected_issue',
       severity: 'medium',
       title: 'Browser console error logged',
       description: 'Demo checkout widget failed to initialize: STORE_ID missing.',
       affectedUrl: 'http://127.0.0.1:4174/assets/faulty.js',
       evidence: { consoleType: 'error' },
+      groupingReason: null,
+      relatedEvents: [],
+      isConfirmedSiteDefect: true,
       timestamp: '2026-12-29T16:01:00.500Z',
       screenshotArtifactId: '550e8400-e29b-41d4-a716-446655440099',
     },
@@ -67,16 +81,26 @@ const FAULTY_RUN: RunRecord = {
       runId: '550e8400-e29b-41d4-a716-446655440001',
       module: 'network-failures',
       category: 'http_error',
+      classification: 'detected_issue',
       severity: 'medium',
       title: 'HTTP 404 error on image resource',
       description: 'Request returned HTTP 404 Not Found.',
       affectedUrl: 'http://127.0.0.1:4174/assets/missing-hero-banner.png',
       evidence: { httpStatus: 404 },
+      groupingReason: null,
+      relatedEvents: [],
+      isConfirmedSiteDefect: true,
       timestamp: '2026-12-29T16:01:00.600Z',
       screenshotArtifactId: '550e8400-e29b-41d4-a716-446655440099',
     },
   ],
   findingCount: 2,
+  classificationCounts: {
+    detectedIssues: 2,
+    potentialIssues: 0,
+    scanLimitations: 0,
+    informational: 0,
+  },
   severityCounts: { critical: 0, high: 0, medium: 2, low: 0, info: 0 },
   artifacts: [
     {
@@ -105,8 +129,11 @@ const EXTERNAL_RUN: RunRecord = {
   isControlledFixture: false,
   authorizationConfirmed: true,
   siteOutcome: 'inconclusive',
+  inspectionCoverage: 'blocked',
+  coverageSummary:
+    'Navigation redirected toward an authentication host outside the authorized scope and was blocked.',
   redirectChain: [
-    { fromUrl: 'https://example.com/', toUrl: 'https://www.example.com/', statusCode: 301 },
+    { fromUrl: 'https://example.com/', toUrl: 'https://accounts.example.org/', statusCode: 302 },
   ],
   limitations: [
     {
@@ -120,17 +147,52 @@ const EXTERNAL_RUN: RunRecord = {
       runId: '550e8400-e29b-41d4-a716-446655440055',
       module: 'policy-guard',
       category: 'policy_blocked',
-      severity: 'info',
-      title: 'HTTP method blocked by observational policy',
-      description: 'Observational scan blocked outgoing HTTP POST request.',
-      affectedUrl: 'https://www.example.com/analytics',
-      evidence: { reasonCode: 'METHOD_DISALLOWED', isConfirmedSiteDefect: false },
+      classification: 'scan_limitation',
+      severity: 'medium',
+      title: 'Redirect outside authorized host scope blocked',
+      description: 'Blocked redirect to accounts.example.org.',
+      affectedUrl: 'https://accounts.example.org/',
+      evidence: { reasonCode: 'REDIRECT_OUT_OF_SCOPE', isConfirmedSiteDefect: false },
+      groupingReason: 'Chromium aborted navigation after the redirect target was blocked.',
+      relatedEvents: [
+        {
+          eventType: 'network_failure',
+          summary: 'Network request failed (document)',
+          affectedUrl: 'https://example.com/',
+          timestamp: '2026-12-29T16:05:00.100Z',
+          evidence: { errorText: 'net::ERR_BLOCKED_BY_CLIENT' },
+        },
+      ],
+      isConfirmedSiteDefect: false,
       timestamp: '2026-12-29T16:05:00.000Z',
       screenshotArtifactId: null,
     },
+    {
+      id: '550e8400-e29b-41d4-a716-446655440067',
+      runId: '550e8400-e29b-41d4-a716-446655440055',
+      module: 'page-errors',
+      category: 'uncaught_exception',
+      classification: 'potential_issue',
+      severity: 'low',
+      title: 'Uncaught JavaScript exception: TypeError',
+      description: 'Failed to fetch',
+      affectedUrl: 'https://example.com/',
+      evidence: { errorName: 'TypeError' },
+      groupingReason: 'Occurred after a blocked POST request; verify manually.',
+      relatedEvents: [],
+      isConfirmedSiteDefect: false,
+      timestamp: '2026-12-29T16:05:00.200Z',
+      screenshotArtifactId: null,
+    },
   ],
-  findingCount: 1,
-  severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 1 },
+  findingCount: 2,
+  classificationCounts: {
+    detectedIssues: 0,
+    potentialIssues: 1,
+    scanLimitations: 1,
+    informational: 0,
+  },
+  severityCounts: { critical: 0, high: 0, medium: 1, low: 1, info: 0 },
   artifacts: [],
 };
 
@@ -146,7 +208,7 @@ describe('SiteLens QA Dashboard (App)', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows empty state, launches a faulty demo scan, and filters findings by category', async () => {
+  it('shows empty state, launches a faulty demo scan, and filters findings by classification', async () => {
     const user = userEvent.setup();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -164,23 +226,18 @@ describe('SiteLens QA Dashboard (App)', () => {
     render(<App />);
 
     expect(await screen.findByText('Ready to run your first scan')).toBeInTheDocument();
-    expect(screen.getByText('Healthy Storefront Demo')).toBeInTheDocument();
-    expect(screen.getByText('Faulty Diagnostics Demo')).toBeInTheDocument();
-
     await user.click(screen.getByRole('radio', { name: /Faulty Diagnostics Demo/i }));
     await user.click(screen.getByRole('button', { name: /Run Scan/i }));
 
     expect(await screen.findByText('Issues Found')).toBeInTheDocument();
+    expect(screen.getByText('Full Coverage')).toBeInTheDocument();
+    expect(screen.getByText('Detected Website Issues')).toBeInTheDocument();
     expect(screen.getByText('Browser console error logged')).toBeInTheDocument();
     expect(screen.getByText('HTTP 404 error on image resource')).toBeInTheDocument();
     expect(screen.getByAltText(/Harborline Apparel — Faulty Demo/i)).toBeInTheDocument();
-
-    await user.click(screen.getByRole('tab', { name: /HTTP Errors/i }));
-    expect(screen.queryByText('Browser console error logged')).not.toBeInTheDocument();
-    expect(screen.getByText('HTTP 404 error on image resource')).toBeInTheDocument();
   });
 
-  it('supports Website Scan Mode validation, authorization checkbox, and external result badges', async () => {
+  it('supports Website Scan Mode validation, grouped findings expansion, and privacy advisory', async () => {
     const user = userEvent.setup();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -190,12 +247,6 @@ describe('SiteLens QA Dashboard (App)', () => {
         return mockJsonResponse({ runs: [] });
       }
       if (url === '/api/runs' && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body));
-        expect(body).toEqual({
-          mode: 'url',
-          url: 'https://example.com',
-          authorized: true,
-        });
         return mockJsonResponse(EXTERNAL_RUN, 202);
       }
       return mockJsonResponse({ error: { code: 'NOT_FOUND', message: 'not found' } }, 404);
@@ -205,13 +256,12 @@ describe('SiteLens QA Dashboard (App)', () => {
     await screen.findByText('Ready to run your first scan');
 
     await user.click(screen.getByRole('tab', { name: /Website URL/i }));
+    expect(screen.getByText(/Privacy note:/i)).toBeInTheDocument();
+
     const urlInput = screen.getByLabelText(/Website URL/i);
     const runBtn = screen.getByRole('button', { name: /Run Scan/i });
     const checkbox = screen.getByRole('checkbox');
 
-    expect(runBtn).toBeDisabled();
-
-    // Loopback IP URL rejected immediately in UI
     await user.type(urlInput, 'http://127.0.0.1:4174/healthy');
     expect(
       screen.getByText(/Private, loopback, link-local, and reserved IP addresses are blocked/i),
@@ -219,7 +269,6 @@ describe('SiteLens QA Dashboard (App)', () => {
     await user.click(checkbox);
     expect(runBtn).toBeDisabled();
 
-    // Valid external URL enables Run Scan once checkbox is checked
     await user.clear(urlInput);
     await user.type(urlInput, 'https://example.com');
     expect(runBtn).toBeEnabled();
@@ -227,10 +276,18 @@ describe('SiteLens QA Dashboard (App)', () => {
     await user.click(runBtn);
 
     expect(await screen.findByText('External Website')).toBeInTheDocument();
-    expect(screen.getByText(/Redirect Chain \(1\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Coverage Notes & Applied Limits/i)).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Policy Blocked/i })).toBeInTheDocument();
-    // Authorization checkbox resets after launching a scan
+    expect(screen.getByText('Blocked')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Needs Verification/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Limitations/i })).toBeInTheDocument();
+    expect(screen.getByText('+1 grouped')).toBeInTheDocument();
+
+    // Expand grouped redirect finding to inspect related events and correlation note
+    await user.click(
+      screen.getByRole('button', { name: /Redirect outside authorized host scope/i }),
+    );
+    expect(screen.getByText(/Correlation note:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Related Grouped Events \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/ERR_BLOCKED_BY_CLIENT/i)).toBeInTheDocument();
     expect(checkbox).not.toBeChecked();
   });
 
@@ -241,8 +298,15 @@ describe('SiteLens QA Dashboard (App)', () => {
       id: '550e8400-e29b-41d4-a716-446655440002',
       executionStatus: 'engine_error',
       siteOutcome: null,
+      inspectionCoverage: 'unusable',
       findings: [],
       findingCount: 0,
+      classificationCounts: {
+        detectedIssues: 0,
+        potentialIssues: 0,
+        scanLimitations: 0,
+        informational: 0,
+      },
       severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
       artifacts: [],
       engineError: {

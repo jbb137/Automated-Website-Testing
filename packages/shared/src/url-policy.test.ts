@@ -4,6 +4,8 @@ import {
   RunRecordSchema,
   isSameAuthorizedScope,
   redactSensitiveUrl,
+  sanitizeEvidenceRecord,
+  sanitizeEvidenceText,
   validateExternalUrlSyntax,
 } from './index.js';
 
@@ -36,14 +38,47 @@ describe('@sitelens/shared URL policy and Phase 2A schemas', () => {
     expect(isSameAuthorizedScope('app.example.com', 'admin.example.com')).toBe(false);
   });
 
-  it('redacts sensitive query parameters while preserving safe params', () => {
+  it('redacts sensitive query params, fragments, nested redirect_uri, path tokens, and free-text evidence', () => {
     expect(
       redactSensitiveUrl(
-        'https://example.com/callback?page=2&token=abc123&api_key=secret&SessionId=xyz#top',
+        'https://example.com/callback?page=2&token=abc123&api_key=secret&SessionId=xyz#access_token=oauth99&view=home',
       ),
     ).toBe(
-      'https://example.com/callback?page=2&token=[REDACTED]&api_key=[REDACTED]&SessionId=[REDACTED]#top',
+      'https://example.com/callback?page=2&token=[REDACTED]&api_key=[REDACTED]&SessionId=[REDACTED]#access_token=[REDACTED]&view=home',
     );
+
+    expect(
+      redactSensitiveUrl(
+        'https://example.com/reset-password/abcdefghijklmnopqrstuvwxyz123456/step',
+      ),
+    ).toBe('https://example.com/reset-password/[REDACTED_TOKEN]/step');
+
+    expect(redactSensitiveUrl('https://example.com/users/alice%40example.com/profile')).toBe(
+      'https://example.com/users/[REDACTED_EMAIL]/profile',
+    );
+
+    expect(
+      redactSensitiveUrl(
+        'https://example.com/login?redirect_uri=https%3A%2F%2Fapp.example.com%2Fdone%3Fcode%3Dsecretcode',
+      ),
+    ).toContain('code%3D%5BREDACTED%5D');
+
+    const rawText =
+      'page.goto: failed navigating to "https://example.com/?token=raw123" with Bearer eyJhbGciOiJIUzI1NiJ9.abcdefghijkl.mnopqr for alice@example.com cookie: sid=999';
+    const sanitized = sanitizeEvidenceText(rawText);
+    expect(sanitized).not.toContain('raw123');
+    expect(sanitized).not.toContain('alice@example.com');
+    expect(sanitized).not.toContain('sid=999');
+    expect(sanitized).toContain('[REDACTED]');
+    expect(sanitized).toContain('[REDACTED_EMAIL]');
+
+    const rec = sanitizeEvidenceRecord({
+      message: 'Contact bob@example.com',
+      nested: { session: 'abc123', safe: 'ok' },
+    });
+    expect(rec.message).toBe('Contact [REDACTED_EMAIL]');
+    expect((rec.nested as Record<string, unknown>).session).toBe('[REDACTED]');
+    expect((rec.nested as Record<string, unknown>).safe).toBe('ok');
   });
 
   it('validates demo, legacy, and external URL request variants strictly', () => {

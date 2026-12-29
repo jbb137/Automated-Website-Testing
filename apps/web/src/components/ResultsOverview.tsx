@@ -13,19 +13,12 @@ export function ResultsOverview({ run }: ResultsOverviewProps) {
       ? 'text-slate-900'
       : run.page.httpStatus >= 400
         ? 'text-rose-700'
-        : 'text-emerald-700';
+        : run.page.httpStatus === 202
+          ? 'text-amber-700'
+          : 'text-emerald-700';
 
-  const severityBadges = [
-    {
-      label: 'Critical',
-      count: run.severityCounts.critical,
-      className: 'text-rose-700 bg-rose-50',
-    },
-    { label: 'High', count: run.severityCounts.high, className: 'text-orange-700 bg-orange-50' },
-    { label: 'Medium', count: run.severityCounts.medium, className: 'text-amber-700 bg-amber-50' },
-    { label: 'Low', count: run.severityCounts.low, className: 'text-sky-700 bg-sky-50' },
-    { label: 'Info', count: run.severityCounts.info, className: 'text-slate-700 bg-slate-100' },
-  ].filter((item) => item.count > 0);
+  const counts = run.classificationCounts;
+  const isLegacy = counts === null;
 
   return (
     <div className="space-y-3">
@@ -40,32 +33,53 @@ export function ResultsOverview({ run }: ResultsOverviewProps) {
           </div>
           <div className="mt-1 text-[11px] text-slate-500">
             {run.page.navigationSucceeded
-              ? `Main document loaded${run.page.redirectCount > 0 ? ` (${run.page.redirectCount} redirect${run.page.redirectCount === 1 ? '' : 's'})` : ''}`
+              ? run.page.httpStatus === 202
+                ? 'Non-final response (202 Accepted)'
+                : `Document responded${run.page.redirectCount > 0 ? ` (${run.page.redirectCount} redirect${run.page.redirectCount === 1 ? '' : 's'})` : ''}`
               : 'No successful document load'}
           </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Findings Recorded</div>
-          <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900">
-            {run.findingCount}
+          <div className="text-xs font-medium text-slate-500">
+            {isLegacy ? 'Recorded Findings (Legacy)' : 'Detected Website Issues'}
           </div>
-          <div className="mt-1 flex flex-wrap gap-1.5">
-            {severityBadges.length === 0 ? (
-              <span className="text-[11px] text-slate-500">
-                {run.executionStatus === 'completed'
-                  ? 'No issues in executed checks'
-                  : 'Pending completion'}
+          <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900">
+            {isLegacy ? run.findingCount : counts.detectedIssues}
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {isLegacy ? (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                Pre-2A.1 legacy record
               </span>
             ) : (
-              severityBadges.map((item) => (
-                <span
-                  key={item.label}
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${item.className}`}
-                >
-                  {item.count} {item.label}
-                </span>
-              ))
+              <>
+                {counts.potentialIssues > 0 && (
+                  <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                    {counts.potentialIssues} Verify
+                  </span>
+                )}
+                {counts.scanLimitations > 0 && (
+                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+                    {counts.scanLimitations} Limit{counts.scanLimitations === 1 ? '' : 's'}
+                  </span>
+                )}
+                {counts.informational > 0 && (
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                    {counts.informational} Info
+                  </span>
+                )}
+                {counts.detectedIssues === 0 &&
+                  counts.potentialIssues === 0 &&
+                  counts.scanLimitations === 0 &&
+                  counts.informational === 0 && (
+                    <span className="text-[11px] text-slate-500">
+                      {run.executionStatus === 'completed'
+                        ? 'No issues in executed checks'
+                        : 'Pending completion'}
+                    </span>
+                  )}
+              </>
             )}
           </div>
         </div>

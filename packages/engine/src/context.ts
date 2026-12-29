@@ -1,23 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import {
   redactSensitiveUrl,
+  sanitizeEvidenceRecord,
+  sanitizeEvidenceText,
   type Finding,
   type FindingCategory,
+  type FindingClassification,
   type FindingModule,
   type FindingSeverity,
   type RedirectHop,
   type ScanLimitation,
 } from '@sitelens/shared';
+import type { PolicyBlockRecord } from './correlation.js';
 import type { PolicyBlockEvent } from './security/guard-proxy.js';
 
 export interface PendingFindingInput {
   module: FindingModule;
   category: FindingCategory;
+  classification?: FindingClassification;
   severity: FindingSeverity;
   title: string;
   description: string;
   affectedUrl: string;
   evidence: Record<string, unknown>;
+  isConfirmedSiteDefect?: boolean;
   timestamp?: string;
 }
 
@@ -25,6 +31,7 @@ export interface RunContext {
   readonly runId: string;
   readonly requestedUrl: string;
   readonly findings: Finding[];
+  readonly policyEvents: PolicyBlockRecord[];
   readonly networkFailedUrls: Set<string>;
   readonly policyBlockedUrls: Set<string>;
   readonly redirectChain: RedirectHop[];
@@ -44,6 +51,7 @@ export interface RunContext {
 export function createRunContext(runId: string, requestedUrl: string): RunContext {
   const redactedRequested = redactSensitiveUrl(requestedUrl);
   const findings: Finding[] = [];
+  const policyEvents: PolicyBlockRecord[] = [];
   const networkFailedUrls = new Set<string>();
   const policyBlockedUrls = new Set<string>();
   const policyBlockKeys = new Set<string>();
@@ -57,6 +65,7 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
     runId,
     requestedUrl: redactedRequested,
     findings,
+    policyEvents,
     networkFailedUrls,
     policyBlockedUrls,
     redirectChain,
@@ -69,11 +78,15 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
         runId,
         module: input.module,
         category: input.category,
+        classification: input.classification ?? 'legacy_unclassified',
         severity: input.severity,
-        title: input.title,
-        description: input.description,
+        title: sanitizeEvidenceText(input.title),
+        description: sanitizeEvidenceText(input.description),
         affectedUrl: redactSensitiveUrl(input.affectedUrl),
-        evidence: input.evidence,
+        evidence: sanitizeEvidenceRecord(input.evidence),
+        groupingReason: null,
+        relatedEvents: [],
+        isConfirmedSiteDefect: input.isConfirmedSiteDefect ?? false,
         timestamp: input.timestamp ?? new Date().toISOString(),
         screenshotArtifactId: null,
       };
@@ -81,9 +94,28 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
       return finding;
     },
     addPolicyBlockEvent(event: PolicyBlockEvent): void {
-      const redactedUrl = redactSensitiveUrl(event.affectedUrl);
-      policyBlockedUrls.add(redactedUrl);
-      const dedupeKey = `${event.reasonCode}|${redactedUrl}`;
+      const redactedTarget = redactSensitiveUrl(event.affectedUrl);
+      const redactedSource = redactSensitiveUrl(event.sourceUrl ?? event.affectedUrl);
+      // Record BOTH requested source URL and blocked target URL so ERR_BLOCKED_BY_CLIENT correlates cleanly.
+      policyBlockedUrls.add(redactedTarget);
+      policyBlockedUrls.add(redactedSource);
+
+      const timestampMs = Date.parse(event.timestamp);
+      const record: PolicyBlockRecord = {
+        reasonCode: event.reasonCode,
+        message: sanitizeEvidenceText(event.message),
+        sourceUrl: redactedSource,
+        affectedUrl: redactedTarget,
+        layer: event.layer,
+        severity: event.severity,
+        timestamp: event.timestamp,
+        timestampMs: Number.isNaN(timestampMs) ? Date.now() : timestampMs,
+        isTopLevel: Boolean(event.isTopLevel),
+        ...(event.method ? { method: event.method } : {}),
+      };
+      policyEvents.push(record);
+
+      const dedupeKey = `${event.reasonCode}|${redactedTarget}`;
       if (policyBlockKeys.has(dedupeKey)) {
         return;
       }
@@ -106,14 +138,19 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
       this.addFinding({
         module: 'policy-guard',
         category: 'policy_blocked',
+        classification: record.isTopLevel ? 'scan_limitation' : 'informational',
         severity: event.severity,
         title: titleMap[event.reasonCode] ?? `Blocked by safety policy (${event.reasonCode})`,
-        description: event.message,
-        affectedUrl: redactedUrl,
+        description: record.message,
+        affectedUrl: redactedTarget,
         timestamp: event.timestamp,
+        isConfirmedSiteDefect: false,
         evidence: {
           reasonCode: event.reasonCode,
           layer: event.layer,
+          sourceUrl: redactedSource,
+          isTopLevel: record.isTopLevel,
+          ...(event.method ? { method: event.method } : {}),
           isConfirmedSiteDefect: false,
         },
       });
@@ -126,7 +163,10 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
       });
     },
     addLimitation(limitation: ScanLimitation): void {
-      limitationsMap.set(limitation.code, limitation);
+      limitationsMap.set(limitation.code, {
+        ...limitation,
+        message: sanitizeEvidenceText(limitation.message),
+      });
     },
     markNetworkErrorUrl(url: string): void {
       networkFailedUrls.add(redactSensitiveUrl(url));

@@ -41,7 +41,7 @@ test.describe('SiteLens QA Dashboard E2E', () => {
     await page.getByRole('button', { name: /Run Scan/i }).click();
 
     await expect(page.getByRole('status').getByText('Issues Found', { exact: true })).toBeVisible();
-    await expect(page.getByText('Detailed Findings (3)')).toBeVisible();
+    await expect(page.getByText('Findings & Observations (3)')).toBeVisible();
     await expect(page.getByText('Browser console error logged')).toBeVisible();
     await expect(page.getByText('Uncaught JavaScript exception: TypeError')).toBeVisible();
     await expect(page.getByText('HTTP 404 error on image resource')).toBeVisible();
@@ -50,10 +50,10 @@ test.describe('SiteLens QA Dashboard E2E', () => {
     await page.getByRole('button', { name: /HTTP 404 error on image resource/i }).click();
     await expect(page.getByText('"httpStatus": 404')).toBeVisible();
 
-    // Filter findings by Console
-    await page.getByRole('tab', { name: /Console/i }).click();
+    // Filter findings by Detected Issues
+    await page.getByRole('tab', { name: /Detected Issues/i }).click();
     await expect(page.getByText('Browser console error logged')).toBeVisible();
-    await expect(page.getByText('HTTP 404 error on image resource')).toBeHidden();
+    await expect(page.getByText('HTTP 404 error on image resource')).toBeVisible();
     await page.getByRole('tab', { name: /^All/i }).click();
 
     // Verify faulty screenshot loaded and lightbox opens/closes with Escape

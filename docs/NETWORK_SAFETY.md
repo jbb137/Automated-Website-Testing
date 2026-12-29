@@ -67,9 +67,13 @@ The Phase 1 local fixtures (`healthy-demo` and `faulty-demo` on `127.0.0.1:4174`
 - Common sensitive query parameters (`token`, `access_token`, `api_key`, `key`, `secret`, `password`, `auth`, `code`, `session`, `sid`, `sig`, `jwt`, `cookie`, etc.) are redacted to `[REDACTED]` before persisting run URLs, findings, and redirect chains.
 - Treated webpage content (titles, logs, errors) is always untrusted plain text.
 
-## Known Limitations
+## Known Limitations & Honest Security Boundaries
 
+- **HTTPS `CONNECT` visibility:** A non-MITM `CONNECT` tunnel proxy **cannot** inspect encrypted HTTP methods (`POST`/`PUT`) or paths inside TLS tunnels. Method restrictions on HTTPS are enforced solely by Layer 2 (`context.route()`), while Layer 1 (`guard-proxy.ts`) enforces port, non-public IP, pinned-IP DNS, and byte/connection caps on the actual TCP socket.
+- **Subresource & iframe redirects:** `browser-guard.ts` currently forwards `!isTopLevelNavigation` requests with `route.continue()`, so `3xx` redirect hops on subresources/iframes are enforced at Layer 1 (`guard-proxy.ts` — IP, port, DNS pinning, byte cap) rather than Layer 2 method/hop counters.
+- **Manual `route.fetch()` redirect origin behavior:** Manually following top-level `3xx` redirects keeps `guard-proxy` enforced on every hop (verified in real Chromium), but Chromium keeps `window.location` at the initially requested URL when fulfilled back via `route.fulfill({ response })`, which can affect relative subresource paths if directory depth changes.
 - **Observational coverage:** Blocked `POST` requests (e.g. analytics beacons or GraphQL queries), WebSockets, downloads, popups, and service workers mean interactive SPA behaviors may be incomplete.
-- **No anti-bot bypass:** HTTP `401`/`403` and `429` are classified conservatively as `access_restricted` / `rate_limited` (`inconclusive`), never bypassed or falsely reported as confirmed site bugs.
+- **No anti-bot bypass:** HTTP `401`/`403`, `429`, and suspected challenge pages are classified conservatively as `scan_limitation` (`inconclusive`), never bypassed or falsely reported as confirmed site bugs.
 - **Public third-party subresources:** Images/scripts/styles hosted on public CDNs may load if they pass the network policy; top-level navigation remains restricted to the authorized host scope.
+- **Screenshots & privacy:** While URL query params, OAuth fragments, token/email/ID path segments, Bearer/Basic headers, JWTs, emails, and cookie pairs are sanitized in text/JSON evidence (and ANSI escape codes are stripped), **screenshots cannot be automatically scrubbed** — do not scan personal, authenticated, or sensitive pages.
 - **Live external verification:** Automated tests verify policy enforcement strictly offline against local test infrastructure (no unauthorized third-party requests). Test live public sites manually only when you own or have explicit permission to scan them.
