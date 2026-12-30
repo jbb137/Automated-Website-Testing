@@ -1,5 +1,6 @@
 import type {
   ArtifactMetadata,
+  CrawlGroupsPayload,
   CrawlLinksPayload,
   CrawlPageRecord,
   RunRecord,
@@ -25,6 +26,8 @@ export interface RunRepository {
   getCrawlPage(runId: string, pageId: string): Promise<CrawlPageRecord | null>;
   saveCrawlLinks(payload: CrawlLinksPayload): Promise<void>;
   getCrawlLinks(runId: string): Promise<CrawlLinksPayload | null>;
+  saveCrawlGroups(payload: CrawlGroupsPayload): Promise<void>;
+  getCrawlGroups(runId: string): Promise<CrawlGroupsPayload | null>;
   saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata>;
   resolveArtifactFilePath(runId: string, artifactId: string): Promise<string | null>;
 }

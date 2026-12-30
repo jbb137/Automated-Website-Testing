@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import {
   CRAWL_PRESET_LIMITS,
+  EXCLUDED_PATH_MAX_COUNT,
+  ExcludedPathSchema,
   MULTI_PAGE_DEMO_TARGET,
   validateExternalUrlSyntax,
   type CrawlConfig,
@@ -98,8 +100,19 @@ export function ScanLauncher({
         urlValidation !== null &&
         urlValidation.ok;
 
-  const canRun = mode === 'demo' ? canRunDemo : mode === 'url' ? canRunExternalUrl : canRunCrawl;
   const presetInfo = CRAWL_PRESET_LIMITS[crawlConfig.preset];
+  const excludedValidationErrors = crawlConfig.excludedPaths
+    .map((p) => {
+      const res = ExcludedPathSchema.safeParse(p);
+      return res.success ? null : `${p}: ${res.error.issues[0]?.message ?? 'Invalid path'}`;
+    })
+    .filter((msg): msg is string => msg !== null);
+  const effectiveCanRunCrawl =
+    canRunCrawl &&
+    excludedValidationErrors.length === 0 &&
+    crawlConfig.excludedPaths.length <= EXCLUDED_PATH_MAX_COUNT;
+  const effectiveCanRun =
+    mode === 'demo' ? canRunDemo : mode === 'url' ? canRunExternalUrl : effectiveCanRunCrawl;
 
   const handlePresetChange = (preset: CrawlPreset) => {
     onCrawlConfigChange({
@@ -213,7 +226,7 @@ export function ScanLauncher({
             <button
               type="button"
               onClick={onRunScan}
-              disabled={!canRun || busy}
+              disabled={!effectiveCanRun || busy}
               className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
@@ -568,6 +581,38 @@ export function ScanLauncher({
                 <span>Capture screenshots (25 MB cap)</span>
               </label>
             </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 text-xs">
+            <label
+              htmlFor="crawl-excluded-paths"
+              className="mb-1 block font-semibold text-slate-800"
+            >
+              Optional Excluded Path Prefixes (one per line, max {EXCLUDED_PATH_MAX_COUNT})
+            </label>
+            <textarea
+              id="crawl-excluded-paths"
+              rows={2}
+              disabled={busy}
+              value={crawlConfig.excludedPaths.join('\n')}
+              onChange={(e) => {
+                const lines = e.target.value
+                  .split(/\r?\n/)
+                  .map((line) => line.trim())
+                  .filter((line) => line.length > 0);
+                onCrawlConfigChange({ ...crawlConfig, excludedPaths: lines });
+              }}
+              placeholder="/blog/archive/&#10;/tags/"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-800 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none disabled:bg-slate-100"
+            />
+            {excludedValidationErrors.length > 0 ? (
+              <p className="mt-1 font-medium text-rose-700">{excludedValidationErrors[0]}</p>
+            ) : (
+              <p className="mt-1 text-[11px] text-slate-500">
+                Narrow-only: excludes matching paths from both crawling and link checking without
+                overriding SSRF, auth/action, or robots.txt rules.
+              </p>
+            )}
           </div>
 
           <div className="grid gap-3 rounded-lg border border-slate-200 bg-white p-3.5 text-xs md:grid-cols-2">

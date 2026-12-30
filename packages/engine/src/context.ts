@@ -6,8 +6,10 @@ import {
   type Finding,
   type FindingCategory,
   type FindingClassification,
+  type FindingConfidence,
   type FindingModule,
   type FindingSeverity,
+  type FrameContext,
   type RedirectHop,
   type ScanLimitation,
 } from '@sitelens/shared';
@@ -19,6 +21,13 @@ export interface PendingFindingInput {
   category: FindingCategory;
   classification?: FindingClassification;
   severity: FindingSeverity;
+  severityReason?: string | null;
+  confidence?: FindingConfidence;
+  sourceOrigin?: string | null;
+  sourceResource?: string | null;
+  pageUrl?: string | null;
+  frameContext?: FrameContext;
+  isThirdPartySource?: boolean;
   title: string;
   description: string;
   affectedUrl: string;
@@ -83,6 +92,15 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
         category: input.category,
         classification: input.classification ?? 'legacy_unclassified',
         severity: input.severity,
+        severityReason: input.severityReason ?? null,
+        confidence: input.confidence ?? 'legacy_unknown',
+        fingerprint: null,
+        sourceOrigin: input.sourceOrigin ?? null,
+        sourceResource: input.sourceResource ? redactSensitiveUrl(input.sourceResource) : null,
+        pageUrl: input.pageUrl ? redactSensitiveUrl(input.pageUrl) : redactedRequested,
+        frameContext: input.frameContext ?? 'unknown',
+        isThirdPartySource: input.isThirdPartySource ?? false,
+        diagnostic: null,
         title: sanitizeEvidenceText(input.title),
         description: sanitizeEvidenceText(input.description),
         affectedUrl: redactSensitiveUrl(input.affectedUrl),

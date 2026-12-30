@@ -70,6 +70,25 @@ export {
   type CrawlScope,
   type NormalizedLinkResult,
 } from './crawl/url-normalizer.js';
-export { evaluateLinkEligibility, safeLinkLabel } from './crawl/exclusions.js';
+export { evaluateLinkEligibility, isUserExcludedPath, safeLinkLabel } from './crawl/exclusions.js';
 export { parseRobotsTxt, type ParsedRobotsPolicy } from './crawl/robots.js';
 export { runBrokenLinkChecks } from './crawl/link-checker.js';
+export {
+  buildFindingGroups,
+  computeFindingFingerprint,
+  normalizeMessageForFingerprint,
+  normalizeResourceForFingerprint,
+} from './diagnostics/fingerprint.js';
+export { assessFindingSeverity } from './diagnostics/severity-rules.js';
+export { buildDiagnosticDetails } from './diagnostics/descriptions.js';
+export {
+  collectSoft404Signals,
+  evaluateSoft404Candidate,
+  type Soft404Signals,
+} from './diagnostics/soft-404.js';
+export {
+  deriveSourceContext,
+  extractStackScriptUrl,
+  extractUndefinedIdentifier,
+  isStorageOrPermissionMessage,
+} from './diagnostics/rules.js';

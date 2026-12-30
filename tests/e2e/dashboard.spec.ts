@@ -106,6 +106,15 @@ test.describe('SiteLens QA Dashboard E2E', () => {
     await page.getByRole('tab', { name: /Broken Links & Inventory/i }).click();
     await expect(page.getByText(/\/multipage\/missing-404/)).toBeVisible();
 
+    // Inspect Aggregated Findings grouped tab (Phase 2C)
+    await page.getByRole('tab', { name: /Aggregated Findings/i }).click();
+    await expect(page.getByRole('heading', { name: /Grouped Findings/i })).toBeVisible();
+    await page
+      .getByRole('button', { name: /Broken internal link|HTTP 404/i })
+      .first()
+      .click();
+    await expect(page.getByText(/Suggested Investigation/i)).toBeVisible();
+
     // 5. Check Run History and reload persistence (Demo + Site Crawl · Demo badges)
     await page.getByRole('button', { name: /Run History/i }).click();
     await expect(page.getByRole('heading', { name: 'Run History' })).toBeVisible();

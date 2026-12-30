@@ -78,15 +78,19 @@ describe('@sitelens/engine (real Chromium)', () => {
     expect(categories).toEqual(['console_error', 'http_error', 'uncaught_exception']);
 
     const consoleFinding = result.findings.find((f) => f.category === 'console_error');
-    expect(consoleFinding?.severity).toBe('medium');
+    expect(consoleFinding?.classification).toBe('detected_issue');
+    expect(consoleFinding?.severity).toBe('low');
+    expect(consoleFinding?.severityReason).toBeTruthy();
     expect(consoleFinding?.description).toContain('STORE_ID');
 
     const pageErrorFinding = result.findings.find((f) => f.category === 'uncaught_exception');
-    expect(pageErrorFinding?.severity).toBe('high');
+    expect(pageErrorFinding?.classification).toBe('detected_issue');
+    expect(pageErrorFinding?.severity).toBe('medium');
     expect(pageErrorFinding?.title).toContain('TypeError');
 
     const httpFinding = result.findings.find((f) => f.category === 'http_error');
-    expect(httpFinding?.severity).toBe('medium');
+    expect(httpFinding?.classification).toBe('detected_issue');
+    expect(httpFinding?.severity).toBe('low');
     expect(httpFinding?.affectedUrl).toContain('/assets/missing-hero-banner.png');
     expect(httpFinding?.evidence.httpStatus).toBe(404);
 

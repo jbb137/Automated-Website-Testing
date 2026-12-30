@@ -25,7 +25,36 @@ export interface EvaluateLinkOptions {
   scope: CrawlScope;
   hasDownloadAttribute: boolean;
   isRobotsDisallowed?: boolean;
+  excludedPaths?: readonly string[];
   allowQueryStringsForStart?: boolean;
+}
+
+/**
+ * Checks whether a pathname matches any user-configured exclusion prefix.
+ * Narrow-only: user exclusions can never override SSRF, auth, or safety rules.
+ */
+export function isUserExcludedPath(
+  pathname: string,
+  excludedPaths: readonly string[] | undefined,
+): string | null {
+  if (!excludedPaths || excludedPaths.length === 0) {
+    return null;
+  }
+  const normalizedPath = pathname || '/';
+  for (const rawPrefix of excludedPaths) {
+    const prefix = rawPrefix.trim();
+    if (!prefix || !prefix.startsWith('/')) continue;
+    const prefixNoTrailing =
+      prefix.length > 1 && prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
+    if (
+      normalizedPath === prefix ||
+      normalizedPath === prefixNoTrailing ||
+      normalizedPath.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`)
+    ) {
+      return prefix;
+    }
+  }
+  return null;
 }
 
 /**
@@ -110,6 +139,15 @@ export function evaluateLinkEligibility(options: EvaluateLinkOptions): LinkExclu
       action: 'skip',
       skipReason: 'robots_disallowed',
       message: 'Disallowed by the origin robots.txt policy.',
+    };
+  }
+
+  const matchedExclusion = isUserExcludedPath(link.url.pathname, options.excludedPaths);
+  if (matchedExclusion) {
+    return {
+      action: 'skip',
+      skipReason: 'user_excluded',
+      message: `Skipped path matching user-configured exclusion prefix ("${matchedExclusion}").`,
     };
   }
 

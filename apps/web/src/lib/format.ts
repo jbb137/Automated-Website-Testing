@@ -1,6 +1,8 @@
 import type {
+  ExecutionStatus,
   FindingCategory,
   FindingClassification,
+  FindingConfidence,
   FindingSeverity,
   InspectionCoverage,
   LinkSkipReason,
@@ -70,10 +72,51 @@ export function categoryLabel(category: FindingCategory): string {
       return 'Policy Blocked';
     case 'broken_link':
       return 'Broken Link';
+    case 'soft_404_suspected':
+      return 'Suspected Soft 404';
   }
 }
 
-export function terminationReasonLabel(reason: TerminationReason | null | undefined): string {
+export function confidenceMeta(confidence: FindingConfidence | undefined): {
+  label: string;
+  className: string;
+} {
+  switch (confidence) {
+    case 'directly_observed':
+      return {
+        label: 'Directly Observed',
+        className: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+      };
+    case 'supported_by_correlation':
+      return {
+        label: 'Correlated Evidence',
+        className: 'bg-indigo-50 text-indigo-800 ring-indigo-200',
+      };
+    case 'suspected_relationship':
+      return {
+        label: 'Suspected Link',
+        className: 'bg-amber-50 text-amber-800 ring-amber-200',
+      };
+    case 'requires_manual_verification':
+      return {
+        label: 'Verify Manually',
+        className: 'bg-amber-50 text-amber-900 ring-amber-300',
+      };
+    default:
+      return {
+        label: 'Legacy',
+        className: 'bg-slate-100 text-slate-600 ring-slate-200',
+      };
+  }
+}
+
+export function terminationReasonLabel(
+  reason: TerminationReason | null | undefined,
+  executionStatus?: ExecutionStatus,
+): string {
+  if (!reason && (executionStatus === 'queued' || executionStatus === 'running')) {
+    return executionStatus === 'queued' ? 'Queued' : 'In Progress';
+  }
   switch (reason) {
     case 'queue_exhausted':
       return 'Full Discovery Queue Completed';
@@ -96,7 +139,9 @@ export function terminationReasonLabel(reason: TerminationReason | null | undefi
     case 'engine_error':
       return 'Stopped: Engine Error';
     default:
-      return 'Completed';
+      return executionStatus === 'queued' || executionStatus === 'running'
+        ? 'In Progress'
+        : 'Pending';
   }
 }
 
@@ -143,6 +188,8 @@ export function linkSkipReasonLabel(reason: LinkSkipReason | null | undefined): 
       return 'Sensitive URL/token';
     case 'robots_disallowed':
       return 'Disallowed by robots.txt';
+    case 'user_excluded':
+      return 'User-excluded path';
     case 'depth_limit_exceeded':
       return 'Depth limit';
     case 'page_limit_exceeded':

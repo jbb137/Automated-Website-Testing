@@ -5,8 +5,10 @@ import {
   DEFAULT_EXTERNAL_SCAN_LIMITS,
   DEMO_TARGETS,
   emptyCrawlProgress,
+  emptyFindingGroupCounts,
   emptyLinkCheckSummary,
   resolveCrawlLimitsSnapshot,
+  type CrawlGroupsPayload,
   type CrawlLinksPayload,
   type CrawlPageRecord,
   type RunRecord,
@@ -84,6 +86,15 @@ const FAULTY_RUN: RunRecord = {
       category: 'console_error',
       classification: 'detected_issue',
       severity: 'medium',
+      severityReason: null,
+      confidence: 'directly_observed',
+      fingerprint: null,
+      sourceOrigin: null,
+      sourceResource: null,
+      pageUrl: null,
+      frameContext: 'main',
+      isThirdPartySource: false,
+      diagnostic: null,
       title: 'Browser console error logged',
       description: 'Demo checkout widget failed to initialize: STORE_ID missing.',
       affectedUrl: 'http://127.0.0.1:4174/assets/faulty.js',
@@ -101,6 +112,15 @@ const FAULTY_RUN: RunRecord = {
       category: 'http_error',
       classification: 'detected_issue',
       severity: 'medium',
+      severityReason: null,
+      confidence: 'directly_observed',
+      fingerprint: null,
+      sourceOrigin: null,
+      sourceResource: null,
+      pageUrl: null,
+      frameContext: 'main',
+      isThirdPartySource: false,
+      diagnostic: null,
       title: 'HTTP 404 error on image resource',
       description: 'Request returned HTTP 404 Not Found.',
       affectedUrl: 'http://127.0.0.1:4174/assets/missing-hero-banner.png',
@@ -119,6 +139,7 @@ const FAULTY_RUN: RunRecord = {
     scanLimitations: 0,
     informational: 0,
   },
+  findingGroupCounts: null,
   severityCounts: { critical: 0, high: 0, medium: 2, low: 0, info: 0 },
   artifacts: [
     {
@@ -167,6 +188,15 @@ const EXTERNAL_RUN: RunRecord = {
       category: 'policy_blocked',
       classification: 'scan_limitation',
       severity: 'medium',
+      severityReason: null,
+      confidence: 'directly_observed',
+      fingerprint: null,
+      sourceOrigin: null,
+      sourceResource: null,
+      pageUrl: null,
+      frameContext: 'main',
+      isThirdPartySource: false,
+      diagnostic: null,
       title: 'Redirect outside authorized host scope blocked',
       description: 'Blocked redirect to accounts.example.org.',
       affectedUrl: 'https://accounts.example.org/',
@@ -192,6 +222,15 @@ const EXTERNAL_RUN: RunRecord = {
       category: 'uncaught_exception',
       classification: 'potential_issue',
       severity: 'low',
+      severityReason: null,
+      confidence: 'suspected_relationship',
+      fingerprint: null,
+      sourceOrigin: null,
+      sourceResource: null,
+      pageUrl: null,
+      frameContext: 'main',
+      isThirdPartySource: false,
+      diagnostic: null,
       title: 'Uncaught JavaScript exception: TypeError',
       description: 'Failed to fetch',
       affectedUrl: 'https://example.com/',
@@ -375,6 +414,7 @@ describe('SiteLens QA Dashboard (App)', () => {
       maxDepth: 2,
       checkBrokenLinks: true,
       captureScreenshots: false,
+      excludedPaths: ['/archive/'],
     };
     const crawlPageId = '550e8400-e29b-41d4-a716-446655440201';
     const crawlRunId = '550e8400-e29b-41d4-a716-446655440200';
@@ -484,6 +524,55 @@ describe('SiteLens QA Dashboard (App)', () => {
       outOfScopeLinks: [],
     };
 
+    const groupsPayload: CrawlGroupsPayload = {
+      runId: crawlRunId,
+      counts: {
+        ...emptyFindingGroupCounts(),
+        totalGroups: 1,
+        potentialIssueGroups: 1,
+        potentialIssueOccurrences: 3,
+        uniqueAffectedPages: 3,
+      },
+      groups: [
+        {
+          groupId: 'grp_0123456789abcdef',
+          fingerprint: '0123456789abcdef',
+          module: 'console-errors',
+          category: 'console_error',
+          classification: 'potential_issue',
+          severity: 'low',
+          severityReason: 'Third-party storage restriction without confirmed failure.',
+          confidence: 'requires_manual_verification',
+          title: 'Browser console error logged',
+          description: 'requestStorageAccess: Permission denied.',
+          sourceOrigin: 'https://widget.example',
+          sourceResource: 'https://widget.example/embed.js',
+          isThirdPartyOrigin: true,
+          frameContext: 'iframe_third_party',
+          occurrenceCount: 3,
+          affectedPageCount: 3,
+          affectedPages: [
+            'http://127.0.0.1:4174/multipage/',
+            'http://127.0.0.1:4174/multipage/about',
+            'http://127.0.0.1:4174/multipage/docs/guide',
+          ],
+          occurrenceTimestamps: ['2026-12-29T16:10:01.000Z'],
+          findingIds: ['f1', 'f2', 'f3'],
+          representativeEvidence: { consoleType: 'error' },
+          diagnostic: {
+            observed: 'requestStorageAccess: Permission denied.',
+            where: 'https://widget.example/embed.js',
+            whyItMayMatter: 'Browser privacy restriction in isolated sessions.',
+            investigation: 'Compare in a normal browser session.',
+            manualVerificationNeeded: true,
+            scannerLimitationsNote: 'Isolated headless session.',
+          },
+          relatedEvents: [],
+          groupingReason: 'Grouped 3 recurring occurrences across 3 pages.',
+        },
+      ],
+    };
+
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/health') return mockJsonResponse(HEALTH_OK);
@@ -500,6 +589,9 @@ describe('SiteLens QA Dashboard (App)', () => {
       if (url.startsWith(`/api/runs/${crawlRunId}/links`)) {
         return mockJsonResponse(linksPayload);
       }
+      if (url.startsWith(`/api/runs/${crawlRunId}/groups`)) {
+        return mockJsonResponse(groupsPayload);
+      }
       return mockJsonResponse({ error: { code: 'NOT_FOUND', message: 'not found' } }, 404);
     });
 
@@ -510,6 +602,16 @@ describe('SiteLens QA Dashboard (App)', () => {
 
     expect(await screen.findByText('About Northwind Sandbox')).toBeInTheDocument();
     expect(screen.getByText(/Completed to Depth Limit/i)).toBeInTheDocument();
+
+    // Open Aggregated Findings grouped view & expand group
+    await user.click(screen.getByRole('tab', { name: /Aggregated Findings/i }));
+    expect(await screen.findByText(/3 occurrences · 3 pages/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /requestStorageAccess/i }));
+    expect(screen.getByText(/Suggested Investigation/i)).toBeInTheDocument();
+    expect(screen.getByText(/Affected Pages \(3\)/i)).toBeInTheDocument();
+
+    // Switch back to Pages tab & open individual crawled page modal
+    await user.click(screen.getByRole('tab', { name: /^Pages \(/i }));
 
     // Open individual crawled page modal
     await user.click(screen.getByRole('button', { name: /Inspect Page/i }));

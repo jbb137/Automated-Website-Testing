@@ -42,6 +42,7 @@ const DEFAULT_CRAWL_CONFIG: CrawlConfig = {
   maxDepth: 2,
   checkBrokenLinks: true,
   captureScreenshots: true,
+  excludedPaths: [],
 };
 
 export function App() {

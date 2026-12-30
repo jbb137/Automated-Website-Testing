@@ -1,5 +1,6 @@
 import {
   ApiErrorResponseSchema,
+  CrawlGroupsPayloadSchema,
   CrawlLinksPayloadSchema,
   CrawlPageRecordSchema,
   HealthResponseSchema,
@@ -7,6 +8,7 @@ import {
   RunRecordSchema,
   TargetsResponseSchema,
   type CrawlConfig,
+  type CrawlGroupsPayload,
   type CrawlLinksPayload,
   type CrawlPageRecord,
   type DemoTarget,
@@ -157,5 +159,34 @@ export async function fetchCrawlLinks(
   return requestJson(
     `/api/runs/${encodeURIComponent(runId)}/links${query ? `?${query}` : ''}`,
     CrawlLinksPayloadSchema,
+  );
+}
+
+export async function fetchCrawlGroups(
+  runId: string,
+  filters: {
+    classification?: string;
+    severity?: string;
+    category?: string;
+    confidence?: string;
+    page?: string;
+    q?: string;
+  } = {},
+): Promise<CrawlGroupsPayload> {
+  const params = new URLSearchParams();
+  if (filters.classification && filters.classification !== 'all') {
+    params.set('classification', filters.classification);
+  }
+  if (filters.severity && filters.severity !== 'all') params.set('severity', filters.severity);
+  if (filters.category && filters.category !== 'all') params.set('category', filters.category);
+  if (filters.confidence && filters.confidence !== 'all') {
+    params.set('confidence', filters.confidence);
+  }
+  if (filters.page && filters.page !== 'all') params.set('page', filters.page);
+  if (filters.q) params.set('q', filters.q);
+  const query = params.toString();
+  return requestJson(
+    `/api/runs/${encodeURIComponent(runId)}/groups${query ? `?${query}` : ''}`,
+    CrawlGroupsPayloadSchema,
   );
 }

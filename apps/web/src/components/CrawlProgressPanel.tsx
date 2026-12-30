@@ -59,8 +59,14 @@ export function CrawlProgressPanel({ progress, limits, currentStep }: CrawlProgr
 
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-slate-100 pt-2.5 text-[11px] text-slate-600">
         <span>
-          Detected issues so far:{' '}
+          Detected issue groups so far:{' '}
           <strong className="font-mono">{progress.detectedIssuesSoFar}</strong>
+        </span>
+        <span>
+          Verify / Limits:{' '}
+          <strong className="font-mono">
+            {progress.potentialIssuesSoFar} / {progress.limitationsSoFar}
+          </strong>
         </span>
         <span>
           Unique broken links so far:{' '}

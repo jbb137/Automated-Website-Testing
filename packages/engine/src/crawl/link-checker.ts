@@ -14,6 +14,7 @@ import type { CrawlBudget } from '../security/crawl-budget.js';
 import type { GuardProxyHandle } from '../security/guard-proxy.js';
 import { guardedFetch } from '../security/guarded-fetch.js';
 import type { DnsLookupFn } from '../security/ip-check.js';
+import { isUserExcludedPath } from './exclusions.js';
 import { isWithinCrawlScope, type CrawlScope } from './url-normalizer.js';
 
 export interface DiscoveredLinkEntry {
@@ -38,6 +39,7 @@ export interface CheckLinksOptions {
   outOfScopeLinks: LinkCheckGroup[];
   totalDiscoveredLinks: number;
   scope: CrawlScope;
+  excludedPaths?: readonly string[];
   proxy: GuardProxyHandle;
   budget: CrawlBudget;
   maxUniqueLinkChecks: number;
@@ -262,7 +264,9 @@ export async function runBrokenLinkChecks(options: CheckLinksOptions): Promise<C
       abortSignal: options.abortSignal,
       lookupFn: options.lookupFn,
       allowPrivateNetworkForTest: options.allowPrivateNetworkForTest,
-      isInScope: (candidate: URL) => isWithinCrawlScope(candidate, options.scope),
+      isInScope: (candidate: URL) =>
+        isWithinCrawlScope(candidate, options.scope) &&
+        isUserExcludedPath(candidate.pathname, options.excludedPaths) === null,
     };
 
     // HEAD first; confirm uncertain or broken results (404/410/405/403/5xx/error) with one safe GET.

@@ -38,11 +38,17 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 - Broken-link checker (`HEAD → GET` confirmation including `404`/`410`, 10 link statuses, reused crawled page results, unique vs. occurrence grouping, source-page traceability).
 - Parent/child JSON persistence (`data/crawl-pages/<runId>/`), live progress, functional cancellation, startup crash recovery (`interrupted`), 3-mode dashboard UI, and `/multipage/*` controlled fixture.
 
-## Phase 2C — Deeper Diagnostics & Reporting Polish _(Next)_
+## Phase 2C — Advanced Diagnostics, Finding Accuracy & Evidence Quality _(Current)_
 
-- Enhanced finding correlation & third-party integration diagnostics.
-- Optional opt-in sitemap/canonical discovery & configurable crawl exclusions.
-- CSV/JSON/HTML export of crawl summaries and broken-link inventories.
+- Post-sanitization SHA-256 cross-page finding fingerprinting & grouping (`groups.json`, `GET /api/runs/:runId/groups`) preserving every individual occurrence and affected page.
+- Generalizable browser privacy/storage-permission (`requestStorageAccess`) & third-party origin/frame diagnostics (no vendor blacklists).
+- Dependency correlation (`ReferenceError` ↔ scanner-blocked or missing `<script>`), same-URL `http_error` + `ERR_ABORTED` absorption, qualitative confidence tiers, context-aware severity rubric, and rule-based actionable diagnostic templates.
+- Conservative multi-signal soft-404 heuristic (`potential_issue` only on already-fetched HTTP `200` pages), narrow-only `excludedPaths`, and synchronized live progress counts (`In Progress`, never `"Completed"` mid-scan).
+
+## Phase 2D — Reporting Exports & Opt-In Discovery Polish _(Next)_
+
+- CSV/JSON/HTML export of crawl summaries, grouped findings, and broken-link inventories.
+- Optional opt-in sitemap/canonical discovery and richer third-party integration profiling.
 
 ## Phase 3 — SQLite Persistence, Projects & Expanded Check Modules
 

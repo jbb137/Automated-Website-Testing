@@ -74,6 +74,33 @@ export function createRunsRouter(runService: RunService): Router {
     res.status(200).json(payload);
   });
 
+  router.get('/:runId/groups', async (req, res) => {
+    const runId = parseUuidParam(req.params.runId, 'runId');
+    const classification =
+      typeof req.query.classification === 'string' ? req.query.classification : undefined;
+    const severity = typeof req.query.severity === 'string' ? req.query.severity : undefined;
+    const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+    const confidence = typeof req.query.confidence === 'string' ? req.query.confidence : undefined;
+    const page = typeof req.query.page === 'string' ? req.query.page : undefined;
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const payload = await runService.getCrawlGroups(runId, {
+      classification,
+      severity,
+      category,
+      confidence,
+      page,
+      q,
+    });
+    if (!payload) {
+      throw new HttpError(
+        404,
+        'GROUPS_NOT_FOUND',
+        `Grouped findings were not found for run ${runId}.`,
+      );
+    }
+    res.status(200).json(payload);
+  });
+
   router.get('/:runId', async (req, res) => {
     const runId = parseUuidParam(req.params.runId, 'runId');
     const run = await runService.getRun(runId);

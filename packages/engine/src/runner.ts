@@ -19,6 +19,7 @@ import {
 } from '@sitelens/shared';
 import { createRunContext } from './context.js';
 import { correlateAndClassifyRun } from './correlation.js';
+import { collectSoft404Signals, evaluateSoft404Candidate } from './diagnostics/soft-404.js';
 import { createDefaultCheckModules, type CheckModule } from './modules/index.js';
 import { runPageLoadCheck } from './modules/page-load.js';
 import { collectRenderSignals } from './modules/render-assessment.js';
@@ -152,6 +153,8 @@ export interface SharedBrowserInspectionInput {
   guardProxy: GuardProxyHandle | null;
   budget?: CrawlBudget;
   scopePredicate?: (candidateUrl: URL) => boolean;
+  pageDepth?: number;
+  isStartingPage?: boolean;
   viewport?: { width: number; height: number };
   limits: ScanLimitsSnapshot;
   screenshotTimeoutMs: number;
@@ -279,6 +282,19 @@ export async function inspectPageInBrowser(
       resources.screenshot?.buffer ?? null,
     );
 
+    if (pageSummary.navigationSucceeded && pageSummary.httpStatus === 200) {
+      const soft404Signals = await collectSoft404Signals(resources.page);
+      const soft404Finding = evaluateSoft404Candidate(
+        soft404Signals,
+        pageSummary.httpStatus,
+        pageSummary.finalUrl ?? input.targetUrl,
+        input.runId,
+      );
+      if (soft404Finding) {
+        context.findings.push(soft404Finding);
+      }
+    }
+
     if (input.afterRender && pageSummary.navigationSucceeded) {
       await input.afterRender(resources.page);
     }
@@ -334,6 +350,8 @@ export async function inspectPageInBrowser(
       restrictedOrRateLimited: context.hasRestrictedOrRateLimited(),
       isStrictPublic,
       initialUrl: pageSummary.finalUrl ?? input.targetUrl,
+      pageDepth: input.pageDepth,
+      isStartingPage: input.isStartingPage ?? input.pageDepth === 0,
     });
 
     if (resources.screenshot) {
@@ -544,6 +562,8 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       urlPolicy,
       browser: resources.browser,
       guardProxy: resources.guardProxy,
+      pageDepth: 0,
+      isStartingPage: true,
       viewport,
       limits,
       screenshotTimeoutMs,

@@ -1,6 +1,7 @@
 import type { Page, Request, Response } from 'playwright';
 import { redactSensitiveUrl } from '@sitelens/shared';
 import type { RunContext } from '../context.js';
+import { deriveSourceContext } from '../diagnostics/rules.js';
 import { severityForNetworkFailure, severityForSubresourceStatus } from '../severity.js';
 import type { CheckModule } from './index.js';
 
@@ -28,9 +29,17 @@ export function createNetworkFailuresModule(): CheckModule {
         const request = response.request();
         const resourceType = request.resourceType();
         const url = redactSensitiveUrl(response.url());
+        const pageUrl = page.url() || context.requestedUrl;
+        const isMainFrame = request.frame() === page.mainFrame();
+        const source = deriveSourceContext({
+          explicitSourceUrl: response.url(),
+          frameUrl: request.frame()?.url(),
+          isMainFrame,
+          pageUrl,
+        });
 
         // Main document HTTP >= 400 is reported by page-load to avoid double counting.
-        if (resourceType === 'document' && request.frame() === page.mainFrame()) {
+        if (resourceType === 'document' && isMainFrame) {
           context.markNetworkErrorUrl(url);
           return;
         }
@@ -46,6 +55,11 @@ export function createNetworkFailuresModule(): CheckModule {
             title: `Access restricted (${status}) on ${resourceType} resource`,
             description: `Request to ${url} returned HTTP ${status}. This may indicate access control, CORS/auth policy, or bot filtering rather than a confirmed defect.`,
             affectedUrl: url,
+            pageUrl: redactSensitiveUrl(pageUrl),
+            sourceOrigin: source.sourceOrigin,
+            sourceResource: source.sourceResource,
+            frameContext: source.frameContext,
+            isThirdPartySource: source.isThirdPartySource,
             evidence: {
               kind: 'http_response',
               method: request.method(),
@@ -66,6 +80,11 @@ export function createNetworkFailuresModule(): CheckModule {
             title: `Rate limited (HTTP 429) on ${resourceType} resource`,
             description: `Request to ${url} was rate-limited with HTTP 429 Too Many Requests.`,
             affectedUrl: url,
+            pageUrl: redactSensitiveUrl(pageUrl),
+            sourceOrigin: source.sourceOrigin,
+            sourceResource: source.sourceResource,
+            frameContext: source.frameContext,
+            isThirdPartySource: source.isThirdPartySource,
             evidence: {
               kind: 'http_response',
               method: request.method(),
@@ -85,6 +104,11 @@ export function createNetworkFailuresModule(): CheckModule {
           title: `HTTP ${status} error on ${resourceType} resource`,
           description: `Request to ${url} returned HTTP ${status}${statusText ? ` ${statusText}` : ''}.`,
           affectedUrl: url,
+          pageUrl: redactSensitiveUrl(pageUrl),
+          sourceOrigin: source.sourceOrigin,
+          sourceResource: source.sourceResource,
+          frameContext: source.frameContext,
+          isThirdPartySource: source.isThirdPartySource,
           evidence: {
             kind: 'http_response',
             method: request.method(),
@@ -108,6 +132,13 @@ export function createNetworkFailuresModule(): CheckModule {
         }
 
         context.markNetworkErrorUrl(url);
+        const pageUrl = page.url() || context.requestedUrl;
+        const source = deriveSourceContext({
+          explicitSourceUrl: request.url(),
+          frameUrl: request.frame()?.url(),
+          isMainFrame: request.frame() === page.mainFrame(),
+          pageUrl,
+        });
 
         // Pass policy_blocked and aborted events into context so correlation.ts can group them
         // with their root policy event (or keep standalone aborts as potential_issue).
@@ -118,6 +149,11 @@ export function createNetworkFailuresModule(): CheckModule {
           title: `Network request failed (${resourceType})`,
           description: `Transport-level request failure for ${url}: ${errorText}.`,
           affectedUrl: url,
+          pageUrl: redactSensitiveUrl(pageUrl),
+          sourceOrigin: source.sourceOrigin,
+          sourceResource: source.sourceResource,
+          frameContext: source.frameContext,
+          isThirdPartySource: source.isThirdPartySource,
           evidence: {
             kind: 'transport_failure',
             errorKind,

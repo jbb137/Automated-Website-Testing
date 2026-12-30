@@ -259,6 +259,7 @@ describe('@sitelens/engine Phase 2B real-Chromium crawler, redirect fix, and lin
         maxDepth: 2,
         checkBrokenLinks: true,
         captureScreenshots: true,
+        excludedPaths: [],
       },
     });
 
@@ -356,6 +357,7 @@ describe('@sitelens/engine Phase 2B real-Chromium crawler, redirect fix, and lin
         maxDepth: 2,
         checkBrokenLinks: true,
         captureScreenshots: false,
+        excludedPaths: [],
       },
     });
     expect(rateLimited.terminationReason).toBe('rate_limited');
@@ -377,6 +379,7 @@ describe('@sitelens/engine Phase 2B real-Chromium crawler, redirect fix, and lin
         maxDepth: 2,
         checkBrokenLinks: false,
         captureScreenshots: false,
+        excludedPaths: [],
       },
     });
     expect(capped.terminationReason).toBe('page_limit_reached');
@@ -397,6 +400,7 @@ describe('@sitelens/engine Phase 2B real-Chromium crawler, redirect fix, and lin
         maxDepth: 2,
         checkBrokenLinks: true,
         captureScreenshots: false,
+        excludedPaths: [],
       },
       onPageCompleted: () => {
         controller.abort();

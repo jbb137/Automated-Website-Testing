@@ -8,6 +8,12 @@ import {
   ScanKindSchema,
   TerminationReasonSchema,
 } from './crawl.js';
+import {
+  DiagnosticDetailsSchema,
+  FindingConfidenceSchema,
+  FindingGroupCountsSchema,
+  FrameContextSchema,
+} from './diagnostics.js';
 import { RedirectHopSchema } from './models-primitives.js';
 import { DemoTargetIdSchema, DemoTargetSchema, MultiPageFixtureIdSchema } from './targets.js';
 import { MAX_EXTERNAL_URL_LENGTH } from './url-policy.js';
@@ -69,6 +75,7 @@ export const FindingModuleSchema = z.enum([
   'screenshot',
   'policy-guard',
   'crawler',
+  'soft-404',
 ]);
 export type FindingModule = z.infer<typeof FindingModuleSchema>;
 
@@ -83,6 +90,7 @@ export const FindingCategorySchema = z.enum([
   'rate_limited',
   'policy_blocked',
   'broken_link',
+  'soft_404_suspected',
 ]);
 export type FindingCategory = z.infer<typeof FindingCategorySchema>;
 
@@ -105,6 +113,15 @@ export const FindingSchema = z.object({
   category: FindingCategorySchema,
   classification: FindingClassificationSchema.default('legacy_unclassified'),
   severity: FindingSeveritySchema,
+  severityReason: z.string().nullable().default(null),
+  confidence: FindingConfidenceSchema.default('legacy_unknown'),
+  fingerprint: z.string().nullable().default(null),
+  sourceOrigin: z.string().nullable().default(null),
+  sourceResource: z.string().nullable().default(null),
+  pageUrl: z.string().nullable().default(null),
+  frameContext: FrameContextSchema.default('unknown'),
+  isThirdPartySource: z.boolean().default(false),
+  diagnostic: DiagnosticDetailsSchema.nullable().default(null),
   title: z.string().min(1),
   description: z.string().min(1),
   affectedUrl: z.string().min(1),
@@ -280,6 +297,7 @@ export const RunRecordSchema = z.object({
   findings: z.array(FindingSchema),
   findingCount: z.number().int().nonnegative(),
   classificationCounts: ClassificationCountsSchema.nullable().default(null),
+  findingGroupCounts: FindingGroupCountsSchema.nullable().default(null),
   severityCounts: SeverityCountsSchema,
   artifacts: z.array(ArtifactMetadataSchema),
   engineError: EngineErrorSchema.nullable(),
@@ -306,6 +324,7 @@ export const RunSummarySchema = z.object({
   pageTitle: z.string().nullable(),
   findingCount: z.number().int().nonnegative(),
   classificationCounts: ClassificationCountsSchema.nullable().default(null),
+  findingGroupCounts: FindingGroupCountsSchema.nullable().default(null),
   severityCounts: SeverityCountsSchema,
   limitationCount: z.number().int().nonnegative().default(0),
   pagesInspected: z.number().int().nonnegative().default(0),
@@ -341,6 +360,7 @@ export const CrawlExternalRunRequestSchema = z
       maxDepth: 2,
       checkBrokenLinks: true,
       captureScreenshots: true,
+      excludedPaths: [],
     }),
   })
   .strict();
@@ -355,6 +375,7 @@ export const CrawlFixtureRunRequestSchema = z
       maxDepth: 2,
       checkBrokenLinks: true,
       captureScreenshots: true,
+      excludedPaths: [],
     }),
   })
   .strict();
@@ -468,6 +489,7 @@ export function toRunSummary(run: RunRecord): RunSummary {
     pageTitle: run.page.pageTitle,
     findingCount: run.findingCount,
     classificationCounts: run.classificationCounts,
+    findingGroupCounts: run.findingGroupCounts,
     severityCounts: run.severityCounts,
     limitationCount: run.limitations.length,
     pagesInspected:

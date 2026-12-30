@@ -98,6 +98,9 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                             {' · '}
                             {run.uniqueBrokenLinks} unique broken link
                             {run.uniqueBrokenLinks === 1 ? '' : 's'}
+                            {run.findingGroupCounts
+                              ? ` · ${run.findingGroupCounts.detectedIssueGroups} issue group${run.findingGroupCounts.detectedIssueGroups === 1 ? '' : 's'}`
+                              : ''}
                           </div>
                         )}
                       </td>
@@ -114,6 +117,16 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                       <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-700">
                         {counts === null ? (
                           <span>{run.findingCount}</span>
+                        ) : run.scanKind === 'site_crawl' && run.findingGroupCounts ? (
+                          <span>
+                            <span>{run.findingGroupCounts.detectedIssueGroups}</span>
+                            {run.findingGroupCounts.detectedIssueOccurrences >
+                              run.findingGroupCounts.detectedIssueGroups && (
+                              <span className="ml-1 text-[10px] text-slate-500">
+                                ({run.findingGroupCounts.detectedIssueOccurrences} occ)
+                              </span>
+                            )}
+                          </span>
                         ) : (
                           <span>
                             <span>{counts.detectedIssues}</span>

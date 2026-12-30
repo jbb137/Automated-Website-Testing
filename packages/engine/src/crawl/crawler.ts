@@ -4,6 +4,7 @@ import {
   countClassifications,
   countSeverities,
   emptyCrawlProgress,
+  emptyFindingGroupCounts,
   emptyLinkCheckSummary,
   redactSensitiveUrl,
   resolveCrawlLimitsSnapshot,
@@ -19,6 +20,8 @@ import {
   type EngineError,
   type ExecutionStatus,
   type Finding,
+  type FindingGroup,
+  type FindingGroupCounts,
   type InspectionCoverage,
   type LinkCheckGroup,
   type LinkSkipReason,
@@ -28,13 +31,17 @@ import {
   type SiteOutcome,
   type TerminationReason,
 } from '@sitelens/shared';
+import { buildDiagnosticDetails } from '../diagnostics/descriptions.js';
+import { buildFindingGroups, computeFindingFingerprint } from '../diagnostics/fingerprint.js';
+import { extractOriginSafe } from '../diagnostics/rules.js';
+import { assessFindingSeverity } from '../diagnostics/severity-rules.js';
 import type { CapturedScreenshot } from '../modules/screenshot.js';
 import { inspectPageInBrowser, type UrlPolicyMode } from '../runner.js';
 import { buildHardenedChromiumArgs } from '../security/browser-guard.js';
 import { CrawlBudget } from '../security/crawl-budget.js';
 import { startGuardProxy, type GuardProxyHandle } from '../security/guard-proxy.js';
 import { validateExternalUrlWithDns, type DnsLookupFn } from '../security/ip-check.js';
-import { evaluateLinkEligibility, safeLinkLabel } from './exclusions.js';
+import { evaluateLinkEligibility, isUserExcludedPath, safeLinkLabel } from './exclusions.js';
 import {
   runBrokenLinkChecks,
   type CrawledDestinationRecord,
@@ -55,11 +62,22 @@ export interface CrawlWebsiteInput {
   respectRobotsTxt?: boolean;
   lookupFn?: DnsLookupFn;
   allowPrivateNetworkForTest?: boolean;
-  onProgress?: (progress: CrawlProgress, step: string) => void | Promise<void>;
+  onProgress?: (
+    progress: CrawlProgress,
+    step: string,
+    liveCounts?: {
+      classificationCounts: ClassificationCounts;
+      findingGroupCounts: FindingGroupCounts;
+    },
+  ) => void | Promise<void>;
   onPageCompleted?: (
     pageRecord: CrawlPageRecord,
     screenshot: CapturedScreenshot | null,
     progress: CrawlProgress,
+    liveCounts?: {
+      classificationCounts: ClassificationCounts;
+      findingGroupCounts: FindingGroupCounts;
+    },
   ) => void | Promise<void>;
 }
 
@@ -80,6 +98,8 @@ export interface CrawlWebsiteResult {
   pageRecords: CrawlPageRecord[];
   linksPayload: CrawlLinksPayload;
   findings: Finding[];
+  findingGroups: FindingGroup[];
+  findingGroupCounts: FindingGroupCounts;
   classificationCounts: ClassificationCounts;
   limitations: ScanLimitation[];
   engineError: EngineError | null;
@@ -145,7 +165,6 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
   const pageSummaries: CrawlPageSummary[] = [];
   const pageRecords: CrawlPageRecord[] = [];
   const aggregatedFindings: Finding[] = [];
-  const seenFindingDedupeKeys = new Set<string>();
   const limitationsMap = new Map<string, ScanLimitation>();
   const addLimitation = (lim: ScanLimitation) => {
     limitationsMap.set(lim.code, {
@@ -215,6 +234,8 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         outOfScopeLinks: [],
       },
       findings: [],
+      findingGroups: [],
+      findingGroupCounts: emptyFindingGroupCounts(),
       classificationCounts: countClassifications([]),
       limitations: Array.from(limitationsMap.values()),
       engineError: null,
@@ -285,6 +306,9 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
     });
   };
 
+  let latestGroups: FindingGroup[] = [];
+  let latestGroupCounts: FindingGroupCounts = emptyFindingGroupCounts();
+
   const syncProgressStats = () => {
     const stats = budget.getStats();
     progress.elapsedMs = Date.now() - startedAtMs;
@@ -292,18 +316,26 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
     progress.requestsUsed = stats.requestsUsed;
     progress.bytesTransferred = stats.bytesTransferred;
     progress.screenshotBytesStored = screenshotBytesStored;
-    const cls = countClassifications(aggregatedFindings);
-    progress.detectedIssuesSoFar = cls.detectedIssues;
-    progress.potentialIssuesSoFar = cls.potentialIssues;
-    progress.limitationsSoFar = cls.scanLimitations;
+    const grouped = buildFindingGroups(aggregatedFindings);
+    latestGroups = grouped.groups;
+    latestGroupCounts = grouped.counts;
+    progress.detectedIssuesSoFar = latestGroupCounts.detectedIssueGroups;
+    progress.potentialIssuesSoFar = latestGroupCounts.potentialIssueGroups;
+    progress.limitationsSoFar = latestGroupCounts.scanLimitationGroups;
   };
 
-  const addUniqueFinding = (finding: Finding) => {
-    const dedupeKey = `${finding.module}|${finding.category}|${finding.classification}|${finding.title}|${finding.affectedUrl}`;
-    if (seenFindingDedupeKeys.has(dedupeKey)) {
-      return;
+  const getLiveCounts = () => ({
+    classificationCounts: countClassifications(aggregatedFindings),
+    findingGroupCounts: { ...latestGroupCounts },
+  });
+
+  const addFindingOccurrence = (finding: Finding) => {
+    if (!finding.fingerprint) {
+      finding.fingerprint = computeFindingFingerprint(finding);
     }
-    seenFindingDedupeKeys.add(dedupeKey);
+    if (!finding.diagnostic) {
+      finding.diagnostic = buildDiagnosticDetails(finding);
+    }
     aggregatedFindings.push(finding);
   };
 
@@ -440,6 +472,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
       await input.onProgress?.(
         { ...progress },
         `Inspecting page ${progress.pagesAttempted}/${crawlLimits.maxPagesAttempted}: ${redactSensitiveUrl(item.url)}`,
+        getLiveCounts(),
       );
 
       let extraction: PageLinksExtraction | null = null;
@@ -457,7 +490,12 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         browser: resources.browser,
         guardProxy: resources.guardProxy,
         budget,
-        scopePredicate: (candidate) => isWithinCrawlScope(candidate, scope),
+        pageDepth: item.depth,
+        isStartingPage: item.depth === 0,
+        scopePredicate: (candidate) =>
+          isWithinCrawlScope(candidate, scope) &&
+          (item.depth === 0 ||
+            isUserExcludedPath(candidate.pathname, input.config.excludedPaths) === null),
         limits: {
           navigationTimeoutMs: crawlLimits.pageNavigationTimeoutMs,
           observationWindowMs: crawlLimits.pageObservationWindowMs,
@@ -550,7 +588,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
 
       const pageFindings = pageResult.findings;
       for (const finding of pageFindings) {
-        addUniqueFinding(finding);
+        addFindingOccurrence(finding);
       }
 
       const extracted = extraction as PageLinksExtraction | null;
@@ -598,7 +636,13 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
 
       pageSummaries.push(pageSummary);
       pageRecords.push(pageRecord);
-      await input.onPageCompleted?.(pageRecord, pageResult.screenshot, { ...progress });
+      syncProgressStats();
+      await input.onPageCompleted?.(
+        pageRecord,
+        pageResult.screenshot,
+        { ...progress },
+        getLiveCounts(),
+      );
 
       // Immediately stop crawl if origin returned HTTP 429 rate limiting on a main page.
       if (pageResult.page.httpStatus === 429) {
@@ -654,6 +698,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
             scope,
             hasDownloadAttribute: rawLink.hasDownload,
             isRobotsDisallowed,
+            excludedPaths: input.config.excludedPaths,
           });
 
           if (eligibility.action === 'skip') {
@@ -770,6 +815,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
       await input.onProgress?.(
         { ...progress },
         `Checking ${internalLinkInventory.size} unique internal link destination(s)`,
+        getLiveCounts(),
       );
 
       const linkCheckOutcome = await runBrokenLinkChecks({
@@ -779,6 +825,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         outOfScopeLinks: finalOutOfScopeLinks,
         totalDiscoveredLinks,
         scope,
+        excludedPaths: input.config.excludedPaths,
         proxy: resources.guardProxy,
         budget,
         maxUniqueLinkChecks: crawlLimits.maxUniqueLinkChecks,
@@ -821,13 +868,22 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
 
         // Only emit a new finding if the broken destination was NOT already inspected as a crawled page (avoid double counting!).
         if (!group.reusedFromPageInspection) {
-          addUniqueFinding({
+          const brokenFinding: Finding = {
             id: randomUUID(),
             runId,
             module: 'crawler',
             category: 'broken_link',
             classification: 'detected_issue',
-            severity: 'high',
+            severity: 'medium',
+            severityReason: null,
+            confidence: 'directly_observed',
+            fingerprint: null,
+            sourceOrigin: extractOriginSafe(group.destinationUrl),
+            sourceResource: group.destinationUrl,
+            pageUrl: group.sourcePages[0]?.sourcePageUrl ?? group.destinationUrl,
+            frameContext: 'main',
+            isThirdPartySource: false,
+            diagnostic: null,
             title: `Broken internal link (HTTP ${group.httpStatus ?? '404'})`,
             description: `${group.message} Referenced from ${group.sourcePages.length} source page(s).`,
             affectedUrl: group.destinationUrl,
@@ -847,7 +903,15 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
             isConfirmedSiteDefect: true,
             timestamp: group.timestamp,
             screenshotArtifactId: null,
+          };
+          const assessed = assessFindingSeverity(brokenFinding, {
+            affectedPageCount: group.sourcePages.length,
           });
+          brokenFinding.severity = assessed.severity;
+          brokenFinding.severityReason = assessed.severityReason;
+          brokenFinding.fingerprint = computeFindingFingerprint(brokenFinding);
+          brokenFinding.diagnostic = buildDiagnosticDetails(brokenFinding);
+          addFindingOccurrence(brokenFinding);
         }
       }
 
@@ -861,6 +925,21 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
       }
     }
 
+    // Recompute cross-page groups and apply context-aware severity promotion for shared scripts/assets/errors.
+    const initialGrouped = buildFindingGroups(aggregatedFindings);
+    const affectedCountByFp = new Map<string, number>();
+    for (const grp of initialGrouped.groups) {
+      affectedCountByFp.set(grp.fingerprint, grp.affectedPageCount);
+    }
+    for (const finding of aggregatedFindings) {
+      const fp = finding.fingerprint ?? computeFindingFingerprint(finding);
+      const count = affectedCountByFp.get(fp) ?? 1;
+      if (count >= 2 && finding.category !== 'navigation') {
+        const promoted = assessFindingSeverity(finding, { affectedPageCount: count });
+        finding.severity = promoted.severity;
+        finding.severityReason = promoted.severityReason;
+      }
+    }
     syncProgressStats();
 
     const classificationCounts = countClassifications(aggregatedFindings);
@@ -897,11 +976,11 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
     if (executionStatus === 'cancelled') {
       siteOutcome = pageSummaries.length > 0 ? 'inconclusive' : null;
     } else if (
-      classificationCounts.detectedIssues > 0 ||
+      latestGroupCounts.detectedIssueGroups > 0 ||
       linkSummary.uniqueBrokenDestinations > 0
     ) {
       siteOutcome = 'issues_found';
-    } else if (classificationCounts.potentialIssues > 0 || inspectionCoverage !== 'full') {
+    } else if (latestGroupCounts.potentialIssueGroups > 0 || inspectionCoverage !== 'full') {
       siteOutcome = 'inconclusive';
     } else {
       siteOutcome = 'passed';
@@ -931,6 +1010,8 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         outOfScopeLinks: finalOutOfScopeLinks,
       },
       findings: aggregatedFindings,
+      findingGroups: latestGroups,
+      findingGroupCounts: latestGroupCounts,
       classificationCounts,
       limitations: Array.from(limitationsMap.values()),
       engineError,
@@ -976,6 +1057,8 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         outOfScopeLinks: Array.from(outOfScopeGroups.values()),
       },
       findings: aggregatedFindings,
+      findingGroups: latestGroups,
+      findingGroupCounts: latestGroupCounts,
       classificationCounts: countClassifications(aggregatedFindings),
       limitations: Array.from(limitationsMap.values()),
       engineError,

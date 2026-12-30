@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EXCLUDED_PATH_MAX_COUNT, ExcludedPathSchema } from './diagnostics.js';
 import { DEFAULT_EXTERNAL_ALLOWED_METHODS, DEFAULT_EXTERNAL_ALLOWED_PORTS } from './url-policy.js';
 import { RedirectHopSchema } from './models-primitives.js';
 
@@ -60,6 +61,7 @@ export const CrawlConfigSchema = z
     maxDepth: z.number().int().min(1).max(MAX_CRAWL_DEPTH_HARD_LIMIT).default(2),
     checkBrokenLinks: z.boolean().default(true),
     captureScreenshots: z.boolean().default(true),
+    excludedPaths: z.array(ExcludedPathSchema).max(EXCLUDED_PATH_MAX_COUNT).default([]),
   })
   .strict();
 export type CrawlConfig = z.infer<typeof CrawlConfigSchema>;
@@ -206,6 +208,7 @@ export const LinkSkipReasonSchema = z.enum([
   'excluded_auth_or_action',
   'sensitive_url',
   'robots_disallowed',
+  'user_excluded',
   'depth_limit_exceeded',
   'page_limit_exceeded',
   'link_check_limit_exceeded',

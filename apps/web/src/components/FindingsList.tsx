@@ -4,6 +4,7 @@ import type { Finding, FindingClassification } from '@sitelens/shared';
 import {
   categoryLabel,
   classificationMeta,
+  confidenceMeta,
   formatTimestamp,
   severityClasses,
 } from '../lib/format.js';
@@ -135,6 +136,7 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
             {visibleFindings.map((finding) => {
               const expanded = expandedIds.has(finding.id);
               const classMeta = classificationMeta(finding.classification);
+              const confMeta = confidenceMeta(finding.confidence);
               const relatedCount = finding.relatedEvents?.length ?? 0;
 
               return (
@@ -170,6 +172,13 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
                         <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
                           {categoryLabel(finding.category)}
                         </span>
+                        {finding.confidence && finding.confidence !== 'legacy_unknown' && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ${confMeta.className}`}
+                          >
+                            {confMeta.label}
+                          </span>
+                        )}
                         {relatedCount > 0 && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-indigo-200">
                             <Layers className="h-3 w-3" />+{relatedCount} grouped
@@ -191,9 +200,39 @@ export function FindingsList({ findings, isRunning }: FindingsListProps) {
 
                   {expanded && (
                     <div className="space-y-3 border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs">
-                      {finding.groupingReason && (
-                        <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-indigo-950">
-                          <strong>Correlation note:</strong> {finding.groupingReason}
+                      {(finding.groupingReason || finding.severityReason) && (
+                        <div className="space-y-1 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-indigo-950">
+                          {finding.severityReason && (
+                            <div>
+                              <strong>Severity rationale:</strong> {finding.severityReason}
+                            </div>
+                          )}
+                          {finding.groupingReason && (
+                            <div>
+                              <strong>Correlation note:</strong> {finding.groupingReason}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {finding.diagnostic && (
+                        <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-2">
+                          <div>
+                            <div className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+                              Why It May Matter
+                            </div>
+                            <p className="mt-0.5 text-slate-700">
+                              {finding.diagnostic.whyItMayMatter}
+                            </p>
+                          </div>
+                          <div>
+                            <div className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+                              Suggested Investigation
+                            </div>
+                            <p className="mt-0.5 text-slate-700">
+                              {finding.diagnostic.investigation}
+                            </p>
+                          </div>
                         </div>
                       )}
 

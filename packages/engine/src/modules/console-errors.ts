@@ -1,11 +1,18 @@
 import type { ConsoleMessage, Page } from 'playwright';
-import { redactSensitiveUrl, sanitizeEvidenceText } from '@sitelens/shared';
+import { redactSensitiveUrl, sanitizeEvidenceText, type FrameContext } from '@sitelens/shared';
 import type { RunContext } from '../context.js';
+import { deriveSourceContext } from '../diagnostics/rules.js';
 import type { CheckModule } from './index.js';
 
 interface CapturedConsoleError {
   text: string;
   url: string;
+  pageUrl: string;
+  sourceOrigin: string | null;
+  sourceResource: string | null;
+  frameContext: FrameContext;
+  isThirdPartySource: boolean;
+  sourceAttribution: 'explicit_location' | 'stack_frame' | 'frame_url' | 'page_fallback';
   lineNumber: number;
   columnNumber: number;
   timestamp: string;
@@ -24,9 +31,22 @@ export function createConsoleErrorsModule(): CheckModule {
           return;
         }
         const location = msg.location();
+        const pageUrl = page.url() || context.requestedUrl;
+        const explicitUrl = location.url ? location.url : null;
+        const source = deriveSourceContext({
+          explicitSourceUrl: explicitUrl,
+          pageUrl,
+        });
+
         captured.push({
           text: sanitizeEvidenceText(msg.text().slice(0, 2000)),
-          url: redactSensitiveUrl(location.url || context.requestedUrl),
+          url: redactSensitiveUrl(explicitUrl ?? pageUrl),
+          pageUrl: redactSensitiveUrl(pageUrl),
+          sourceOrigin: source.sourceOrigin,
+          sourceResource: source.sourceResource,
+          frameContext: source.frameContext,
+          isThirdPartySource: source.isThirdPartySource,
+          sourceAttribution: source.sourceAttribution,
           lineNumber: location.lineNumber,
           columnNumber: location.columnNumber,
           timestamp: new Date().toISOString(),
@@ -52,10 +72,19 @@ export function createConsoleErrorsModule(): CheckModule {
           title: 'Browser console error logged',
           description: entry.text,
           affectedUrl: entry.url,
+          pageUrl: entry.pageUrl,
+          sourceOrigin: entry.sourceOrigin,
+          sourceResource: entry.sourceResource,
+          frameContext: entry.frameContext,
+          isThirdPartySource: entry.isThirdPartySource,
           timestamp: entry.timestamp,
           evidence: {
             consoleType: 'error',
             message: entry.text,
+            sourceAttribution: entry.sourceAttribution,
+            sourceOrigin: entry.sourceOrigin,
+            isThirdPartySource: entry.isThirdPartySource,
+            frameContext: entry.frameContext,
             location: {
               url: entry.url,
               lineNumber: entry.lineNumber,

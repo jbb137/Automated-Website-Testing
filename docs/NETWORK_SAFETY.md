@@ -70,6 +70,7 @@ The Phase 1 local fixtures (`healthy-demo` and `faulty-demo` on `127.0.0.1:4174`
 ## Crawl Scope & Exclusions (Phase 2B `mode: 'crawl'`)
 
 - **Exact scope:** Exact `scheme + hostname + port` AND starting path directory prefix (e.g. `https://example.com/docs/intro` → `/docs/`). Does **not** auto-expand `apex ↔ www.` or sibling subdomains.
+- **Optional user-configured `excludedPaths` (Phase 2C):** Up to `20` narrow-only path prefixes enforced server-side across crawler navigation, redirect hops, and `HEAD → GET` link checking (`skipReason: 'user_excluded'`). User exclusions **never** override SSRF/private-IP blocks, auth/logout/delete protections, `robots.txt`, or hard resource caps.
 - **Excluded without fetching:** External links (`out_of_scope`), `mailto:`/`tel:`/`javascript:`, `<a download>`, non-HTML file extensions, auth/account/state-changing path segments (`logout`, `login`, `delete`, `checkout`, etc.), sensitive tokens/params, query-string links (default conservative policy), and `robots.txt` disallowed paths.
 - **Crawl presets & server-side hard caps:** Quick (`10` pages / `400` requests / `50 MB` / `180s`), Standard (`25` / `800` / `50 MB` / `360s`), Extended (`50` / `1,500` / `100 MB` / `600s`), depth `1`–`3`, `500` discovered URLs, `250` pending queue, `150` unique uncrawled link checks, `25 MB` screenshot storage, `300 ms` sequential delay, `0` retries, immediate stop on HTTP `429`.
 

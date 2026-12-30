@@ -477,6 +477,29 @@ describe('@sitelens/api integration', () => {
       .expect(200);
     expect(brokenLinks.body.groups).toHaveLength(3);
 
+    // Fetch grouped findings endpoint & verify path-traversal guard
+    const groupsRes = await request(app).get(`/api/runs/${completed.id}/groups`).expect(200);
+    expect(groupsRes.body.counts.detectedIssueGroups).toBeGreaterThanOrEqual(4);
+    expect(groupsRes.body.groups.length).toBeGreaterThanOrEqual(4);
+    await request(app).get('/api/runs/..%2Fsecret/groups').expect(400);
+
+    // Reject invalid excludedPaths containing traversal or missing leading slash
+    await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'crawl',
+        fixtureId: 'multipage-demo',
+        config: {
+          preset: 'quick',
+          maxPages: 5,
+          maxDepth: 1,
+          checkBrokenLinks: false,
+          captureScreenshots: false,
+          excludedPaths: ['../admin'],
+        },
+      })
+      .expect(400);
+
     // Path traversal guard on child page endpoint.
     await request(app).get(`/api/runs/${completed.id}/pages/..%2Fsecret`).expect(400);
 

@@ -59,6 +59,25 @@ export {
 } from './crawl.js';
 
 export {
+  CrawlGroupsPayloadSchema,
+  DiagnosticDetailsSchema,
+  EXCLUDED_PATH_MAX_COUNT,
+  EXCLUDED_PATH_MAX_LENGTH,
+  ExcludedPathSchema,
+  FindingConfidenceSchema,
+  FindingGroupCountsSchema,
+  FindingGroupSchema,
+  FrameContextSchema,
+  emptyFindingGroupCounts,
+  type CrawlGroupsPayload,
+  type DiagnosticDetails,
+  type ExcludedPath,
+  type FindingConfidence,
+  type FindingGroup,
+  type FindingGroupCounts,
+  type FrameContext,
+} from './diagnostics.js';
+export {
   DEFAULT_EXTERNAL_ALLOWED_METHODS,
   DEFAULT_EXTERNAL_ALLOWED_PORTS,
   DEFAULT_EXTERNAL_SCAN_LIMITS,

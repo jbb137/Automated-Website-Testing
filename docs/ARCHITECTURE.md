@@ -141,7 +141,18 @@ Instead of calling `route.fulfill({ response })` directly onto the original URL 
 - `data/artifacts/<runId>/<artifactId>.png` — Viewport PNG screenshots (25 MB crawl cap).
 - All 34+ pre-2B records load unchanged as `scanKind: 'single_page'` (and `Legacy` if pre-2A.1).
 
-### API Endpoints
+## Phase 2C Diagnostic Architecture (`packages/engine/src/diagnostics/`)
+
+- **`rules.ts`** — Generalizable vendor-agnostic rules (no reCAPTCHA/domain blacklists) handling camelCase `requestStorageAccess`, storage/cookie/sandbox/permission/activation denials, source/frame origin derivation (`main` vs `iframe_same_origin` vs `iframe_third_party`), and stack-frame script extraction.
+- **`fingerprint.ts`** — Post-sanitization SHA-256 fingerprinting (16 hex chars) normalizing volatile timestamps, UUIDs, long hex hashes, and query strings while preserving script/origin identity so identical messages from distinct scripts (`alpha.js` vs `beta.js`) never merge. Inline storage/permission console notices sharing the same origin group cleanly together. Preserves every individual page-level finding ID and affected page URL.
+- **`severity-rules.ts`** — Context-aware deterministic severity (`critical`–`info`) strictly decoupled from qualitative evidence confidence (`directly_observed`, `supported_by_correlation`, `suspected_relationship`, `requires_manual_verification`, `legacy_unknown`), with human-readable `severityReason`.
+- **`descriptions.ts`** — Rule-based deterministic diagnostic templates (`observed`, `where`, `whyItMayMatter`, `investigation`, `manualVerificationNeeded`, `scannerLimitationsNote` — zero AI).
+- **`soft-404.ts`** — Conservative multi-signal soft-404 detector run only on already-fetched HTTP `200` pages (`potential_issue` + `requires_manual_verification`, never probing synthetic URLs, ignoring long help/docs articles mentioning HTTP `404`).
+- **Dependency correlation (`correlation.ts`)** — Correlates `ReferenceError: <ident> is not defined` / initialization `TypeError`s against preceding scanner-blocked `<script>` events (`suspected_relationship`) or missing HTTP `404`/`410`/`5xx` `<script>` loads (`supported_by_correlation`, keeping the missing script as `detected_issue` promoted to `high`); standalone exceptions without script failures remain `detected_issue` (`directly_observed`). Also absorbs secondary `ERR_ABORTED` on the exact same URL as an `http_error`.
+- **Persistence:** Grouped payloads stored in `data/crawl-pages/<runId>/groups.json` (served via `GET /api/runs/:runId/groups`), keeping compact `findingGroupCounts` on parent `data/runs/<runId>.json` and leaving all pre-2C records intact.
+- **Single-source-of-truth live metrics:** `crawler.ts` publishes provisional `findingGroupCounts` + `classificationCounts` on every `onProgress`/`onPageCompleted` callback; `terminationReasonLabel(reason, executionStatus)` reports `'In Progress'` (never `'Completed'`) during active runs.
+
+## API Endpoints
 
 - `GET /api/health` — Live server health, active run ID, `externalScanEnabled`, `siteCrawlEnabled`, and real demo fixture reachability probe.
 - `GET /api/targets` — Authorized single-page demo targets (`healthy-demo`, `faulty-demo`).

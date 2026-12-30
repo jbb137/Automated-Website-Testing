@@ -198,9 +198,9 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
             </p>
           </div>
         </div>
-        <div className="text-left text-[11px] text-slate-600 sm:text-right">
+        <div className="shrink-0 text-left text-[11px] text-slate-600 sm:text-right">
           <div className="font-mono break-all">{run.targetUrl}</div>
-          <div>Completed {formatTimestamp(run.completedAt)}</div>
+          <div className="whitespace-nowrap">Completed {formatTimestamp(run.completedAt)}</div>
         </div>
       </div>
     </div>

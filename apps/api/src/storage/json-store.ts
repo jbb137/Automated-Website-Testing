@@ -3,12 +3,14 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import {
+  CrawlGroupsPayloadSchema,
   CrawlLinksPayloadSchema,
   CrawlPageRecordSchema,
   RunRecordSchema,
   UuidSchema,
   toRunSummary,
   type ArtifactMetadata,
+  type CrawlGroupsPayload,
   type CrawlLinksPayload,
   type CrawlPageRecord,
   type RunRecord,
@@ -214,6 +216,29 @@ export class JsonRunRepository implements RunRepository {
     }
     const raw = await readFile(targetPath, 'utf8');
     return CrawlLinksPayloadSchema.parse(JSON.parse(raw));
+  }
+
+  async saveCrawlGroups(payload: CrawlGroupsPayload): Promise<void> {
+    assertSafeUuid(payload.runId, 'runId');
+    const validated = CrawlGroupsPayloadSchema.parse(payload);
+    await this.enqueueWrite(`${validated.runId}:groups`, async () => {
+      await this.ensureDirectories();
+      const dir = this.resolveSafeChild(this.crawlPagesDir, validated.runId);
+      await mkdir(dir, { recursive: true });
+      const targetPath = this.resolveSafeChild(this.crawlPagesDir, validated.runId, 'groups.json');
+      await this.writeJsonAtomic(targetPath, validated);
+    });
+  }
+
+  async getCrawlGroups(runId: string): Promise<CrawlGroupsPayload | null> {
+    assertSafeUuid(runId, 'runId');
+    await this.ensureDirectories();
+    const targetPath = this.resolveSafeChild(this.crawlPagesDir, runId, 'groups.json');
+    if (!existsSync(targetPath)) {
+      return null;
+    }
+    const raw = await readFile(targetPath, 'utf8');
+    return CrawlGroupsPayloadSchema.parse(JSON.parse(raw));
   }
 
   async saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata> {

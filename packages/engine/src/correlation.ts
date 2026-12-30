@@ -1,18 +1,31 @@
 import { randomUUID } from 'node:crypto';
 import {
   countClassifications,
-  isSameAuthorizedScope,
   redactSensitiveUrl,
   sanitizeEvidenceRecord,
   sanitizeEvidenceText,
   type ClassificationCounts,
   type Finding,
+  type FindingGroup,
+  type FindingGroupCounts,
   type InspectionCoverage,
   type RelatedEvent,
   type RenderSignals,
   type ScanLimitation,
   type SiteOutcome,
 } from '@sitelens/shared';
+import { buildDiagnosticDetails } from './diagnostics/descriptions.js';
+import { buildFindingGroups, computeFindingFingerprint } from './diagnostics/fingerprint.js';
+import {
+  FETCH_FAILURE_PATTERN,
+  INIT_DEPENDENCY_ERROR_PATTERN,
+  extractOriginSafe,
+  extractUndefinedIdentifier,
+  isChallengeWidgetMessageOrUrl,
+  isDifferentOriginFromPage,
+  isStorageOrPermissionMessage,
+} from './diagnostics/rules.js';
+import { assessFindingSeverity } from './diagnostics/severity-rules.js';
 
 export interface PolicyBlockRecord {
   reasonCode: string;
@@ -40,31 +53,19 @@ export interface CorrelateRunInput {
   restrictedOrRateLimited: boolean;
   isStrictPublic: boolean;
   initialUrl?: string;
+  pageDepth?: number;
+  isStartingPage?: boolean;
 }
 
 export interface CorrelateRunOutput {
   findings: Finding[];
   classificationCounts: ClassificationCounts;
+  findingGroups: FindingGroup[];
+  findingGroupCounts: FindingGroupCounts;
   inspectionCoverage: InspectionCoverage;
   coverageSummary: string;
   additionalLimitations: ScanLimitation[];
   siteOutcome: SiteOutcome;
-}
-
-const FETCH_FAILURE_PATTERN = /failed to fetch|networkerror|load failed|err_blocked_by_client/i;
-const STORAGE_PERMISSION_PATTERN =
-  /access to storage is not allowed|storage access.*denied|securityerror.*(?:localstorage|sessionstorage|cookie|indexeddb)|permissions? policy violation|blocked a frame with origin .* from accessing|failed to read the '(?:localstorage|sessionstorage|cookie)' property/i;
-const CHALLENGE_WIDGET_PATTERN = /recaptcha|hcaptcha|turnstile|challenge-platform|bot.?check/i;
-
-function isThirdPartyOrigin(candidateUrl: string, initialUrl: string | undefined): boolean {
-  if (!initialUrl) return false;
-  try {
-    const initial = new URL(initialUrl);
-    const candidate = new URL(candidateUrl);
-    return !isSameAuthorizedScope(initial.hostname, candidate.hostname);
-  } catch {
-    return false;
-  }
 }
 
 function isNonCriticalTelemetryUrl(rawUrl: string): boolean {
@@ -112,6 +113,14 @@ function isBlockedPostOrFetchEvent(event: PolicyBlockRecord): boolean {
   );
 }
 
+function isScriptFailureFinding(finding: Finding): boolean {
+  const resourceType = String(finding.evidence.resourceType ?? '').toLowerCase();
+  const urlPath = (finding.sourceResource ?? finding.affectedUrl).split('?')[0] ?? '';
+  const looksLikeScript = resourceType === 'script' || /\.m?js$/i.test(urlPath);
+  if (!looksLikeScript) return false;
+  return finding.category === 'http_error' || finding.category === 'network_failure';
+}
+
 function findMatchingTopLevelBlock(
   candidateUrl: string,
   topLevelEvents: readonly PolicyBlockRecord[],
@@ -140,6 +149,12 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
   const workingFindings: Finding[] = input.findings.map((finding) => ({
     ...finding,
     relatedEvents: [...(finding.relatedEvents ?? [])],
+    pageUrl: finding.pageUrl ?? (input.initialUrl ? redactSensitiveUrl(input.initialUrl) : null),
+    sourceOrigin:
+      finding.sourceOrigin ?? extractOriginSafe(finding.sourceResource ?? finding.affectedUrl),
+    isThirdPartySource:
+      finding.isThirdPartySource ||
+      isDifferentOriginFromPage(finding.sourceResource ?? finding.affectedUrl, input.initialUrl),
   }));
 
   const additionalLimitations: ScanLimitation[] = [];
@@ -191,11 +206,12 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
     });
   }
 
-  // First pass: assign baseline classification to primary policy/restriction/evidence findings.
+  // First pass: assign baseline classification to primary policy/restriction/evidence/soft-404 findings.
   const primaryTopLevelBlockFindings: Finding[] = [];
   for (const finding of workingFindings) {
     if (isTopLevelBlockFinding(finding)) {
       finding.classification = 'scan_limitation';
+      finding.confidence = 'directly_observed';
       finding.isConfirmedSiteDefect = false;
       primaryTopLevelBlockFindings.push(finding);
     } else if (
@@ -204,22 +220,46 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
       finding.category === 'evidence_error'
     ) {
       finding.classification = 'scan_limitation';
+      finding.confidence = 'directly_observed';
+      finding.isConfirmedSiteDefect = false;
+    } else if (finding.category === 'soft_404_suspected') {
+      finding.classification = 'potential_issue';
+      finding.confidence = 'requires_manual_verification';
       finding.isConfirmedSiteDefect = false;
     } else if (finding.category === 'policy_blocked') {
       const reasonCode = String(finding.evidence.reasonCode ?? '');
-      if (reasonCode === 'REQUEST_LIMIT_EXCEEDED' || reasonCode === 'TRANSFER_LIMIT_EXCEEDED') {
-        finding.classification = 'scan_limitation';
-      } else {
-        // Default non-top-level method/WS blocks to informational; upgraded to limitation if paired with JS failure/challenge below.
-        finding.classification = 'informational';
-      }
+      finding.classification =
+        reasonCode === 'REQUEST_LIMIT_EXCEEDED' || reasonCode === 'TRANSFER_LIMIT_EXCEEDED'
+          ? 'scan_limitation'
+          : 'informational';
+      finding.confidence = 'directly_observed';
       finding.isConfirmedSiteDefect = false;
     }
   }
 
   const primaryBlockFallback = primaryTopLevelBlockFindings[0] ?? null;
   const absorbedIds = new Set<string>();
+  const correlatedScriptIds = new Set<string>();
   let anyBlockedRequestCausedError = false;
+
+  // Gather candidate script failures (policy-blocked vs genuine missing/failed HTTP) for dependency correlation.
+  const scriptHttpFailures = workingFindings.filter(
+    (f) => isScriptFailureFinding(f) && f.category === 'http_error',
+  );
+  const blockedScriptEvents = input.policyEvents.filter((ev) => {
+    const targetPath = ev.affectedUrl.split('?')[0] ?? '';
+    return (
+      /\.m?js$/i.test(targetPath) ||
+      ev.reasonCode === 'REQUEST_LIMIT_EXCEEDED' ||
+      ev.reasonCode === 'TRANSFER_LIMIT_EXCEEDED'
+    );
+  });
+  const blockedScriptFindings = workingFindings.filter(
+    (f) =>
+      f.category === 'network_failure' &&
+      String(f.evidence.errorKind ?? '') === 'policy_blocked' &&
+      String(f.evidence.resourceType ?? '').toLowerCase() === 'script',
+  );
 
   // Second pass: correlate secondary browser symptoms and classify remaining findings conservatively.
   for (const finding of workingFindings) {
@@ -229,6 +269,7 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
 
     const errorKind = String(finding.evidence.errorKind ?? '');
     const findingTsMs = Date.parse(finding.timestamp);
+    const combinedText = `${finding.title} ${finding.description}`;
 
     // 1. Correlate ERR_BLOCKED_BY_CLIENT network/navigation errors directly with the policy block that caused them.
     if (
@@ -252,12 +293,28 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
         continue;
       }
       finding.classification = 'scan_limitation';
+      finding.confidence = 'supported_by_correlation';
       finding.isConfirmedSiteDefect = false;
       continue;
     }
 
-    // 2. Correlate ERR_ABORTED requests with a preceding top-level policy block.
+    // 2. Correlate ERR_ABORTED requests with a matching HTTP error on the same URL OR a preceding top-level policy block.
     if (finding.category === 'network_failure' && errorKind === 'aborted') {
+      const sameUrlHttpError = workingFindings.find(
+        (f) =>
+          f.id !== finding.id &&
+          !absorbedIds.has(f.id) &&
+          f.category === 'http_error' &&
+          redactSensitiveUrl(f.affectedUrl) === redactSensitiveUrl(finding.affectedUrl),
+      );
+      if (sameUrlHttpError) {
+        sameUrlHttpError.relatedEvents.push(toRelatedEvent(finding));
+        sameUrlHttpError.groupingReason =
+          sameUrlHttpError.groupingReason ??
+          'Chromium subsequently aborted loading/parsing this resource after receiving the HTTP error response.';
+        absorbedIds.add(finding.id);
+        continue;
+      }
       if (
         primaryBlockFallback &&
         earliestTopLevelBlockMs !== null &&
@@ -271,9 +328,8 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
         absorbedIds.add(finding.id);
         continue;
       }
-      // Standalone ERR_ABORTED without a known block is uncertain — keep visible for manual verification.
       finding.classification = 'potential_issue';
-      finding.severity = finding.severity === 'high' ? 'medium' : finding.severity;
+      finding.confidence = 'requires_manual_verification';
       finding.isConfirmedSiteDefect = false;
       finding.groupingReason =
         'Request was aborted without a confirmed preceding scanner block; verify manually whether this reflects normal cancellation or a site issue.';
@@ -283,13 +339,13 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
     // 3. Correlate "Failed to fetch" / NetworkError exceptions occurring after a blocked POST/fetch.
     if (
       (finding.category === 'uncaught_exception' || finding.category === 'console_error') &&
-      FETCH_FAILURE_PATTERN.test(`${finding.title} ${finding.description}`)
+      FETCH_FAILURE_PATTERN.test(combinedText)
     ) {
       const priorBlock = hasBlockedFetchBefore(finding.timestamp);
       if (priorBlock) {
         anyBlockedRequestCausedError = true;
         finding.classification = 'potential_issue';
-        finding.severity = 'low';
+        finding.confidence = 'suspected_relationship';
         finding.isConfirmedSiteDefect = false;
         finding.groupingReason =
           'This fetch/network error occurred after SiteLens QA blocked an outgoing request and may be scanner-induced rather than a website defect. Verify manually.';
@@ -303,7 +359,6 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
             layer: priorBlock.layer,
           },
         });
-        // Promote the linked non-critical policy event to scan_limitation since it likely impacted inspection.
         const matchingPolicyFinding = workingFindings.find(
           (f) =>
             f.category === 'policy_blocked' &&
@@ -317,65 +372,117 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
       }
     }
 
-    // 4. Third-party / browser-storage-permission / challenge-widget errors (evidence-based, never blind suppression).
-    if (
-      (finding.category === 'console_error' || finding.category === 'uncaught_exception') &&
-      (STORAGE_PERMISSION_PATTERN.test(`${finding.title} ${finding.description}`) ||
-        CHALLENGE_WIDGET_PATTERN.test(`${finding.title} ${finding.description}`))
-    ) {
-      const combinedText = `${finding.title} ${finding.description}`;
-      const isChallengeWidget = CHALLENGE_WIDGET_PATTERN.test(combinedText);
-      const isStorageError = STORAGE_PERMISSION_PATTERN.test(combinedText);
-      const priorBlock = hasBlockedFetchBefore(finding.timestamp);
-      const thirdParty = isThirdPartyOrigin(finding.affectedUrl, input.initialUrl);
-
-      if (priorBlock) {
-        finding.classification = isChallengeWidget ? 'scan_limitation' : 'potential_issue';
-        finding.severity = 'low';
-        finding.isConfirmedSiteDefect = false;
-        finding.evidence = {
-          ...finding.evidence,
-          thirdPartyOrigin: thirdParty,
-          isConfirmedSiteDefect: false,
-        };
-        finding.groupingReason = isChallengeWidget
-          ? 'Challenge-widget activity occurred after SiteLens QA blocked an outgoing request; headless observational scans do not submit or complete anti-bot widgets.'
-          : 'Browser storage/permission error occurred after a scanner policy block and may be environment-induced. Verify manually.';
-        finding.relatedEvents.push({
-          eventType: 'policy_blocked',
-          summary: `${priorBlock.reasonCode}: ${priorBlock.message}`,
-          affectedUrl: redactSensitiveUrl(priorBlock.affectedUrl),
-          timestamp: priorBlock.timestamp,
-          evidence: {
-            reasonCode: priorBlock.reasonCode,
-            layer: priorBlock.layer,
-          },
-        });
-        continue;
-      }
-
-      if (thirdParty || isStorageError) {
-        finding.classification = 'potential_issue';
-        finding.severity = thirdParty ? 'low' : 'medium';
-        finding.isConfirmedSiteDefect = false;
-        finding.evidence = {
-          ...finding.evidence,
-          thirdPartyOrigin: thirdParty,
-          isConfirmedSiteDefect: false,
-        };
-        finding.groupingReason = thirdParty
-          ? 'Originated from a third-party integration and matches browser storage/frame restriction or challenge-widget activity. Verify manually whether this affects real users.'
-          : 'Matches a browser storage or frame-permission restriction that can occur in isolated headless contexts. Verify manually.';
-        continue;
+    // 4. Browser storage/privacy/permission & challenge-widget diagnostics (generalizable, never vendor blacklists).
+    if (finding.category === 'console_error' || finding.category === 'uncaught_exception') {
+      const isStorageError = isStorageOrPermissionMessage(combinedText);
+      const isChallengeWidget = isChallengeWidgetMessageOrUrl(
+        combinedText,
+        finding.sourceResource ?? finding.affectedUrl,
+      );
+      if (isStorageError || isChallengeWidget) {
+        const priorBlock = hasBlockedFetchBefore(finding.timestamp);
+        if (priorBlock && isChallengeWidget) {
+          finding.classification = 'scan_limitation';
+          finding.confidence = 'supported_by_correlation';
+          finding.isConfirmedSiteDefect = false;
+          finding.evidence = {
+            ...finding.evidence,
+            thirdPartyOrigin: finding.isThirdPartySource,
+            isConfirmedSiteDefect: false,
+          };
+          finding.groupingReason =
+            'Challenge-widget activity occurred after SiteLens QA blocked an outgoing request; headless observational scans do not submit or complete anti-bot widgets.';
+          finding.relatedEvents.push({
+            eventType: 'policy_blocked',
+            summary: `${priorBlock.reasonCode}: ${priorBlock.message}`,
+            affectedUrl: redactSensitiveUrl(priorBlock.affectedUrl),
+            timestamp: priorBlock.timestamp,
+            evidence: { reasonCode: priorBlock.reasonCode, layer: priorBlock.layer },
+          });
+          continue;
+        }
+        if (isStorageError || finding.isThirdPartySource) {
+          finding.classification = 'potential_issue';
+          finding.confidence = 'requires_manual_verification';
+          finding.isConfirmedSiteDefect = false;
+          finding.evidence = {
+            ...finding.evidence,
+            thirdPartyOrigin: finding.isThirdPartySource,
+            isConfirmedSiteDefect: false,
+          };
+          finding.groupingReason = finding.isThirdPartySource
+            ? 'Originated on a third-party resource and matches browser storage/permission restriction or challenge-widget activity without demonstrated page malfunction. Verify in an ordinary browser session.'
+            : 'Matches a browser storage, sandbox, or permission restriction that commonly occurs in isolated headless sessions without user activation. Verify manually.';
+          continue;
+        }
       }
     }
 
-    // 5. Genuine website defect (HTTP 404/5xx, unrelated JS exception, unrelated console error, DNS/TLS/timeout nav failure).
+    // 5. Dependency failure -> JS exception correlation (ReferenceError: <ident> is not defined / init TypeError).
+    if (finding.category === 'uncaught_exception') {
+      const missingIdent = extractUndefinedIdentifier(combinedText);
+      const isInitError = missingIdent !== null || INIT_DEPENDENCY_ERROR_PATTERN.test(combinedText);
+      if (isInitError && !Number.isNaN(findingTsMs)) {
+        // First check scanner-blocked script dependencies (avoid blaming the site for scanner limits).
+        const priorBlockedScriptEvent = blockedScriptEvents.find(
+          (ev) => ev.timestampMs <= findingTsMs + 250,
+        );
+        const priorBlockedScriptFinding = blockedScriptFindings.find(
+          (f) => Date.parse(f.timestamp) <= findingTsMs + 250,
+        );
+        if (priorBlockedScriptEvent || priorBlockedScriptFinding) {
+          finding.classification = 'potential_issue';
+          finding.confidence = 'suspected_relationship';
+          finding.isConfirmedSiteDefect = false;
+          const refUrl =
+            priorBlockedScriptEvent?.affectedUrl ??
+            priorBlockedScriptFinding?.affectedUrl ??
+            'blocked script';
+          finding.groupingReason = missingIdent
+            ? `ReferenceError for "${missingIdent}" followed a scanner-blocked script (${refUrl}); verify manually whether this occurs when scripts are unrestricted.`
+            : `Initialization error followed a scanner-blocked script (${refUrl}); verify manually.`;
+          finding.relatedEvents.push({
+            eventType: 'policy_blocked',
+            summary: priorBlockedScriptEvent
+              ? `${priorBlockedScriptEvent.reasonCode}: ${priorBlockedScriptEvent.message}`
+              : 'Script blocked by safety policy',
+            affectedUrl: redactSensitiveUrl(refUrl),
+            timestamp:
+              priorBlockedScriptEvent?.timestamp ??
+              priorBlockedScriptFinding?.timestamp ??
+              finding.timestamp,
+            evidence: {
+              reasonCode: priorBlockedScriptEvent?.reasonCode ?? 'policy_blocked',
+            },
+          });
+          continue;
+        }
+
+        // Next check genuinely missing/failed HTTP <script> dependencies (HTTP 404/410/5xx).
+        const priorMissingScript = scriptHttpFailures.find(
+          (f) => Date.parse(f.timestamp) <= findingTsMs + 250,
+        );
+        if (priorMissingScript) {
+          correlatedScriptIds.add(priorMissingScript.id);
+          finding.classification = 'potential_issue';
+          finding.confidence = 'supported_by_correlation';
+          finding.isConfirmedSiteDefect = false;
+          finding.groupingReason = missingIdent
+            ? `ReferenceError for "${missingIdent}" occurred after a script resource failed to load (${priorMissingScript.affectedUrl}). Fix the missing script first and re-scan.`
+            : `Initialization error occurred after a script resource failed to load (${priorMissingScript.affectedUrl}). Fix the missing script first and re-scan.`;
+          finding.relatedEvents.push(toRelatedEvent(priorMissingScript));
+          continue;
+        }
+      }
+    }
+
+    // 6. Genuine website defect (HTTP 404/5xx, unrelated JS exception, unrelated console error, DNS/TLS/timeout nav failure).
     finding.classification = 'detected_issue';
+    finding.confidence = 'directly_observed';
     finding.isConfirmedSiteDefect = true;
   }
 
-  // Upgrade blocked POST to scan_limitation when paired with suspected anti-bot challenge or blank render.
+  // Upgrade blocked POST to scan_limitation when paired with suspected anti-bot challenge.
   if (isSuspectedChallenge) {
     for (const finding of workingFindings) {
       if (
@@ -397,6 +504,15 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
       category: 'access_restricted',
       classification: 'scan_limitation',
       severity: 'info',
+      severityReason: 'Multiple observable signals indicate a challenge or interstitial page.',
+      confidence: 'supported_by_correlation',
+      fingerprint: null,
+      sourceOrigin: extractOriginSafe(input.initialUrl),
+      sourceResource: input.initialUrl ? redactSensitiveUrl(input.initialUrl) : null,
+      pageUrl: input.initialUrl ? redactSensitiveUrl(input.initialUrl) : null,
+      frameContext: 'main',
+      isThirdPartySource: false,
+      diagnostic: null,
       title: 'Suspected anti-bot challenge or interstitial page',
       description:
         'Multiple observable signals suggest an automated-access challenge or interstitial rather than the intended page. SiteLens QA does not bypass anti-bot protections.',
@@ -414,6 +530,28 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
     });
   }
 
+  const renderBlocked =
+    input.renderSignals?.screenshotAssessment === 'minimal_or_blank' &&
+    (input.renderSignals.textLength ?? 0) < 40;
+
+  // Apply context-aware severity, deterministic fingerprints, and rule-based diagnostic templates.
+  for (const finding of finalFindings) {
+    const assessed = assessFindingSeverity(finding, {
+      isStartingPage: input.isStartingPage,
+      pageDepth: input.pageDepth,
+      hasCorrelatedException: correlatedScriptIds.has(finding.id),
+      renderBlocked,
+    });
+    finding.severity = assessed.severity;
+    finding.severityReason = assessed.severityReason;
+    finding.fingerprint = computeFindingFingerprint(finding);
+    finding.diagnostic = buildDiagnosticDetails(finding);
+  }
+
+  const { groups: findingGroups, counts: findingGroupCounts } = buildFindingGroups(
+    finalFindings,
+    input.initialUrl ?? null,
+  );
   const classificationCounts = countClassifications(finalFindings);
 
   // Determine honest page inspection coverage (never relying on HTTP 200 alone or screenshot blankness alone).
@@ -508,6 +646,8 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
   return {
     findings: finalFindings,
     classificationCounts,
+    findingGroups,
+    findingGroupCounts,
     inspectionCoverage,
     coverageSummary,
     additionalLimitations,

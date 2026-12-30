@@ -6,6 +6,7 @@ import {
   countSeverities,
   emptyClassificationCounts,
   emptyCrawlProgress,
+  emptyFindingGroupCounts,
   emptyLinkCheckSummary,
   emptySeverityCounts,
   getDemoTargetById,
@@ -15,6 +16,7 @@ import {
   resolveMultiPageFixtureUrl,
   type ArtifactMetadata,
   type CrawlConfig,
+  type CrawlGroupsPayload,
   type CrawlLinksPayload,
   type CrawlPageRecord,
   type DemoTargetId,
@@ -25,6 +27,7 @@ import {
 } from '@sitelens/shared';
 import {
   DEFAULT_DEMO_OBSERVATION_MS,
+  buildFindingGroups,
   crawlWebsite,
   runWebsiteScan,
   validateExternalUrlWithDns,
@@ -225,6 +228,7 @@ export class RunService {
       findings: [],
       findingCount: 0,
       classificationCounts: emptyClassificationCounts(),
+      findingGroupCounts: emptyFindingGroupCounts(),
       severityCounts: emptySeverityCounts(),
       artifacts: [],
       engineError: null,
@@ -331,6 +335,7 @@ export class RunService {
       findings: [],
       findingCount: 0,
       classificationCounts: emptyClassificationCounts(),
+      findingGroupCounts: emptyFindingGroupCounts(),
       severityCounts: emptySeverityCounts(),
       artifacts: [],
       engineError: null,
@@ -411,6 +416,7 @@ export class RunService {
       findings: [],
       findingCount: 0,
       classificationCounts: emptyClassificationCounts(),
+      findingGroupCounts: emptyFindingGroupCounts(),
       severityCounts: emptySeverityCounts(),
       artifacts: [],
       engineError: null,
@@ -516,6 +522,7 @@ export class RunService {
       findings: [],
       findingCount: 0,
       classificationCounts: emptyClassificationCounts(),
+      findingGroupCounts: emptyFindingGroupCounts(),
       severityCounts: emptySeverityCounts(),
       artifacts: [],
       engineError: null,
@@ -572,9 +579,19 @@ export class RunService {
         respectRobotsTxt: true,
         lookupFn: this.lookupFn,
         abortSignal,
-        onProgress: (progress, step) => {
+        onProgress: (progress, step, liveCounts) => {
           if (finished) return;
-          latestRun = { ...latestRun, crawlProgress: progress, currentStep: step };
+          latestRun = {
+            ...latestRun,
+            crawlProgress: progress,
+            currentStep: step,
+            ...(liveCounts
+              ? {
+                  classificationCounts: liveCounts.classificationCounts,
+                  findingGroupCounts: liveCounts.findingGroupCounts,
+                }
+              : {}),
+          };
           const now = Date.now();
           if (now - lastProgressWriteMs >= 250) {
             lastProgressWriteMs = now;
@@ -583,7 +600,7 @@ export class RunService {
             });
           }
         },
-        onPageCompleted: async (pageRecord, screenshot, progress) => {
+        onPageCompleted: async (pageRecord, screenshot, progress, liveCounts) => {
           if (finished) return;
           if (screenshot) {
             await this.repository
@@ -605,6 +622,12 @@ export class RunService {
           latestRun = {
             ...latestRun,
             crawlProgress: progress,
+            ...(liveCounts
+              ? {
+                  classificationCounts: liveCounts.classificationCounts,
+                  findingGroupCounts: liveCounts.findingGroupCounts,
+                }
+              : {}),
             crawlPages: [
               ...latestRun.crawlPages,
               {
@@ -638,6 +661,11 @@ export class RunService {
 
       finished = true;
       await this.repository.saveCrawlLinks(crawlResult.linksPayload);
+      await this.repository.saveCrawlGroups({
+        runId: initialRun.id,
+        counts: crawlResult.findingGroupCounts,
+        groups: crawlResult.findingGroups,
+      });
 
       const firstPage = crawlResult.pageSummaries[0];
       const finalRun: RunRecord = {
@@ -677,6 +705,7 @@ export class RunService {
         findings: crawlResult.findings,
         findingCount: crawlResult.findings.length,
         classificationCounts: crawlResult.classificationCounts,
+        findingGroupCounts: crawlResult.findingGroupCounts,
         severityCounts: countSeverities(crawlResult.findings),
         engineError: crawlResult.engineError,
       };
@@ -783,6 +812,15 @@ export class RunService {
             category: 'evidence_error',
             classification: 'scan_limitation',
             severity: 'high',
+            severityReason: 'Required screenshot evidence could not be written to local storage.',
+            confidence: 'directly_observed',
+            fingerprint: null,
+            sourceOrigin: null,
+            sourceResource: initialRun.targetUrl,
+            pageUrl: initialRun.targetUrl,
+            frameContext: 'main',
+            isThirdPartySource: false,
+            diagnostic: null,
             title: 'Failed to persist screenshot evidence',
             description: 'Screenshot was captured but could not be written to local storage.',
             affectedUrl: initialRun.targetUrl,
@@ -830,6 +868,7 @@ export class RunService {
         findings,
         findingCount: findings.length,
         classificationCounts: countClassifications(findings),
+        findingGroupCounts: buildFindingGroups(findings, initialRun.targetUrl).counts,
         severityCounts: countSeverities(findings),
         artifacts,
         engineError: engineResult.engineError,
@@ -903,6 +942,52 @@ export class RunService {
       groups: payload.groups.filter(match),
       skippedLinks: payload.skippedLinks.filter(match),
       outOfScopeLinks: payload.outOfScopeLinks.filter(match),
+    };
+  }
+
+  async getCrawlGroups(
+    runId: string,
+    filters: {
+      classification?: string;
+      severity?: string;
+      category?: string;
+      confidence?: string;
+      page?: string;
+      q?: string;
+    } = {},
+  ): Promise<CrawlGroupsPayload | null> {
+    const payload = await this.repository.getCrawlGroups(runId);
+    if (!payload) return null;
+    const clsFilter = filters.classification?.trim().toLowerCase();
+    const sevFilter = filters.severity?.trim().toLowerCase();
+    const catFilter = filters.category?.trim().toLowerCase();
+    const confFilter = filters.confidence?.trim().toLowerCase();
+    const pageFilter = filters.page?.trim().toLowerCase();
+    const q = filters.q?.trim().toLowerCase();
+    const filtered = payload.groups.filter((g) => {
+      if (clsFilter && clsFilter !== 'all' && g.classification.toLowerCase() !== clsFilter) {
+        return false;
+      }
+      if (sevFilter && sevFilter !== 'all' && g.severity.toLowerCase() !== sevFilter) return false;
+      if (catFilter && catFilter !== 'all' && g.category.toLowerCase() !== catFilter) return false;
+      if (confFilter && confFilter !== 'all' && g.confidence.toLowerCase() !== confFilter) {
+        return false;
+      }
+      if (
+        pageFilter &&
+        pageFilter !== 'all' &&
+        !g.affectedPages.some((p) => p.toLowerCase().includes(pageFilter))
+      ) {
+        return false;
+      }
+      if (q && !`${g.title} ${g.description} ${g.sourceResource ?? ''}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+    return {
+      ...payload,
+      groups: filtered,
     };
   }
 

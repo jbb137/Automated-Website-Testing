@@ -10,13 +10,14 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CrawlGroupsPayload,
   CrawlLinksPayload,
   CrawlPageRecord,
   CrawlPageSummary,
   LinkCheckGroup,
   RunRecord,
 } from '@sitelens/shared';
-import { fetchCrawlLinks, fetchCrawlPage } from '../lib/api.js';
+import { fetchCrawlGroups, fetchCrawlLinks, fetchCrawlPage } from '../lib/api.js';
 import {
   coverageMeta,
   formatBytes,
@@ -25,6 +26,7 @@ import {
   linkStatusMeta,
   terminationReasonLabel,
 } from '../lib/format.js';
+import { FindingGroupsList } from './FindingGroupsList.js';
 import { FindingsList } from './FindingsList.js';
 import { ScreenshotViewer } from './ScreenshotViewer.js';
 
@@ -64,6 +66,11 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
     error: string | null;
     loaded: boolean;
   }>({ payload: null, error: null, loaded: false });
+  const [groupsState, setGroupsState] = useState<{
+    payload: CrawlGroupsPayload | null;
+    error: string | null;
+    loaded: boolean;
+  }>({ payload: null, error: null, loaded: false });
   const [linkFilter, setLinkFilter] = useState<LinkFilter>('all');
   const [linkSearch, setLinkSearch] = useState('');
   const [expandedLinks, setExpandedLinks] = useState<Set<string>>(() => new Set());
@@ -77,6 +84,9 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
   const linksPayload = linksState.payload;
   const linksError = linksState.error;
   const loadingLinks = runIsTerminal && activeTab === 'links' && !linksState.loaded;
+  const groupsPayload = groupsState.payload;
+  const groupsError = groupsState.error;
+  const loadingGroups = runIsTerminal && activeTab === 'findings' && !groupsState.loaded;
 
   useEffect(() => {
     if (!runIsTerminal || activeTab !== 'links' || linksState.loaded) {
@@ -101,6 +111,29 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
     };
   }, [run.id, runIsTerminal, activeTab, linksState.loaded]);
 
+  useEffect(() => {
+    if (!runIsTerminal || activeTab !== 'findings' || groupsState.loaded) {
+      return;
+    }
+    let cancelled = false;
+    fetchCrawlGroups(run.id)
+      .then((payload) => {
+        if (!cancelled) setGroupsState({ payload, error: null, loaded: true });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setGroupsState({
+            payload: null,
+            error: error instanceof Error ? error.message : null,
+            loaded: true,
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [run.id, runIsTerminal, activeTab, groupsState.loaded]);
+
   const handleInspectPage = async (summary: CrawlPageSummary) => {
     setLoadingPage(true);
     setPageLoadError(null);
@@ -117,8 +150,26 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
   };
 
   const counts = run.classificationCounts;
+  const groupCounts = run.findingGroupCounts;
   const linkSummary = run.linkSummary;
   const progress = run.crawlProgress;
+  const isActivelyRunning =
+    isRunning || run.executionStatus === 'queued' || run.executionStatus === 'running';
+
+  const displayDetectedGroups =
+    groupCounts?.detectedIssueGroups ??
+    (isActivelyRunning ? (progress?.detectedIssuesSoFar ?? 0) : (counts?.detectedIssues ?? 0));
+  const displayDetectedOccurrences =
+    groupCounts?.detectedIssueOccurrences ?? counts?.detectedIssues ?? displayDetectedGroups;
+  const displayPotentialGroups =
+    groupCounts?.potentialIssueGroups ??
+    (isActivelyRunning ? (progress?.potentialIssuesSoFar ?? 0) : (counts?.potentialIssues ?? 0));
+  const displayLimitationGroups =
+    groupCounts?.scanLimitationGroups ??
+    (isActivelyRunning ? (progress?.limitationsSoFar ?? 0) : (counts?.scanLimitations ?? 0));
+  const displayInfoGroups = groupCounts?.informationalGroups ?? counts?.informational ?? 0;
+  const displayDurationMs = isActivelyRunning ? (progress?.elapsedMs ?? 0) : run.totalDurationMs;
+  const totalDisplayedGroups = groupCounts?.totalGroups ?? run.findings.length;
 
   const coverageBreakdown = useMemo(() => {
     const out = { full: 0, partial: 0, blocked: 0, unusable: 0 };
@@ -215,30 +266,48 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Unique Detected Issues</div>
+          <div className="text-xs font-medium text-slate-500">
+            {groupCounts
+              ? isActivelyRunning
+                ? 'Detected Issue Groups (Provisional)'
+                : 'Unique Detected Issue Groups'
+              : 'Detected Issues'}
+          </div>
           <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900">
-            {counts?.detectedIssues ?? 0}
+            {displayDetectedGroups}
+            {groupCounts && displayDetectedOccurrences !== displayDetectedGroups && (
+              <span className="ml-1.5 text-sm font-normal text-slate-500">
+                ({displayDetectedOccurrences} occ)
+              </span>
+            )}
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {(counts?.potentialIssues ?? 0) > 0 && (
+            {displayPotentialGroups > 0 && (
               <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                {counts?.potentialIssues} Verify
+                {displayPotentialGroups} Verify
               </span>
             )}
-            {(counts?.scanLimitations ?? 0) > 0 && (
+            {displayLimitationGroups > 0 && (
               <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
-                {counts?.scanLimitations} Limits
+                {displayLimitationGroups} Limit{displayLimitationGroups === 1 ? '' : 's'}
               </span>
             )}
-            {(counts?.informational ?? 0) > 0 && (
+            {displayInfoGroups > 0 && (
               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                {counts?.informational} Info
+                {displayInfoGroups} Info
               </span>
             )}
-            {counts &&
-              counts.detectedIssues === 0 &&
-              counts.potentialIssues === 0 &&
-              counts.scanLimitations === 0 && (
+            {isActivelyRunning &&
+              displayDetectedGroups === 0 &&
+              displayPotentialGroups === 0 &&
+              displayLimitationGroups === 0 && (
+                <span className="text-[11px] text-slate-500">Provisional — scanning...</span>
+              )}
+            {!isActivelyRunning &&
+              displayDetectedGroups === 0 &&
+              displayPotentialGroups === 0 &&
+              displayLimitationGroups === 0 &&
+              displayInfoGroups === 0 && (
                 <span className="text-[11px] text-slate-500">No issues in executed checks</span>
               )}
           </div>
@@ -260,18 +329,20 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Duration &amp; Stop Reason</div>
+          <div className="text-xs font-medium text-slate-500">
+            {isActivelyRunning ? 'Elapsed & Status' : 'Duration & Stop Reason'}
+          </div>
           <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900">
-            {formatDuration(run.totalDurationMs)}
+            {formatDuration(displayDurationMs)}
           </div>
           <div className="mt-1 text-[11px] text-slate-600">
-            <span>{terminationReasonLabel(run.terminationReason)}</span>
+            <span>{terminationReasonLabel(run.terminationReason, run.executionStatus)}</span>
             {progress ? ` · ${formatBytes(progress.bytesTransferred)}` : ''}
           </div>
         </div>
       </section>
 
-      {run.limitations.length > 0 && (
+      {(run.limitations.length > 0 || (run.crawlConfig?.excludedPaths?.length ?? 0) > 0) && (
         <section
           aria-label="Crawl limitations"
           className="rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs text-sky-950"
@@ -281,6 +352,12 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
             <span>Crawl Scope Notes &amp; Applied Limits</span>
           </div>
           <ul className="list-disc space-y-0.5 pl-5 text-sky-900">
+            {(run.crawlConfig?.excludedPaths?.length ?? 0) > 0 && (
+              <li>
+                User-excluded paths:{' '}
+                <span className="font-mono">{run.crawlConfig!.excludedPaths.join(', ')}</span>
+              </li>
+            )}
             {run.limitations.map((item) => (
               <li key={item.code}>
                 {item.message}
@@ -334,7 +411,7 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
               : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
           }`}
         >
-          Aggregated Findings ({run.findings.length})
+          Aggregated Findings ({totalDisplayedGroups})
         </button>
       </div>
 
@@ -665,7 +742,28 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
       )}
 
       {/* AGGREGATED FINDINGS TAB */}
-      {activeTab === 'findings' && <FindingsList findings={run.findings} isRunning={isRunning} />}
+      {activeTab === 'findings' &&
+        (isActivelyRunning ? (
+          <div className="rounded-xl border border-teal-200 bg-teal-50/60 px-5 py-8 text-center text-xs text-teal-950">
+            <div className="font-semibold">
+              Provisional findings: {displayDetectedGroups} detected issue group(s),{' '}
+              {displayPotentialGroups} pending verification, {displayLimitationGroups} limitation(s)
+            </div>
+            <p className="mt-1 text-teal-900/80">
+              Full cross-page fingerprints, affected-page lists, and diagnostic templates finalize
+              when the crawl finishes or is cancelled.
+            </p>
+          </div>
+        ) : loadingGroups ? (
+          <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-10 text-xs text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Loading grouped findings...
+          </div>
+        ) : groupsPayload && !groupsError ? (
+          <FindingGroupsList groups={groupsPayload.groups} isRunning={false} />
+        ) : (
+          <FindingsList findings={run.findings} isRunning={false} />
+        ))}
 
       {/* INDIVIDUAL CRAWLED PAGE DETAIL MODAL */}
       {selectedPageRecord && (
