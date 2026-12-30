@@ -559,6 +559,24 @@ export async function guardedFetch(options: GuardedFetchOptions): Promise<Guarde
       };
     }
 
+    const proxyLimitHeader = headerAsString(rawRes.headers['x-sitelens-proxy-limit']);
+    const expectedPrefix = `${options.proxy.limitToken}:`;
+    if (rawRes.statusCode === 429 && proxyLimitHeader?.startsWith(expectedPrefix)) {
+      const limitKind = proxyLimitHeader.slice(expectedPrefix.length);
+      return {
+        ok: false,
+        code: limitKind === 'byte' ? 'TRANSFER_LIMIT_EXCEEDED' : 'REQUEST_LIMIT_EXCEEDED',
+        message:
+          limitKind === 'byte'
+            ? `Guard proxy transfer limit reached (${options.budget?.maxTransferBytes ?? 0} bytes).`
+            : `Guard proxy request/connection limit reached (${options.budget?.maxRequests ?? 0} requests).`,
+        requestedUrl: requestedRedacted,
+        finalUrl: redactSensitiveUrl(canonical),
+        methodUsed: currentMethod,
+        redirectChain,
+      };
+    }
+
     const location = headerAsString(rawRes.headers['location']);
     if (!REDIRECT_STATUSES.has(rawRes.statusCode) || !location) {
       return {

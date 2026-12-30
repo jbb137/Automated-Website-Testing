@@ -19,6 +19,7 @@ import {
 } from '@sitelens/shared';
 import { createRunContext } from './context.js';
 import { correlateAndClassifyRun } from './correlation.js';
+import type { BudgetExhaustionTracker } from './diagnostics/budget-summary.js';
 import { collectSoft404Signals, evaluateSoft404Candidate } from './diagnostics/soft-404.js';
 import { createDefaultCheckModules, type CheckModule } from './modules/index.js';
 import { runPageLoadCheck } from './modules/page-load.js';
@@ -82,6 +83,8 @@ export interface EngineRunResult {
   limitations: ScanLimitation[];
   findings: Finding[];
   classificationCounts: ClassificationCounts;
+  /** Count of observed HTTP/HTTPS requests initiated by the page (document + subresources). */
+  observedRequestCount: number;
   screenshot: CapturedScreenshot | null;
   engineError: EngineError | null;
 }
@@ -152,6 +155,7 @@ export interface SharedBrowserInspectionInput {
   browser: Browser;
   guardProxy: GuardProxyHandle | null;
   budget?: CrawlBudget;
+  budgetTracker?: BudgetExhaustionTracker;
   scopePredicate?: (candidateUrl: URL) => boolean;
   pageDepth?: number;
   isStartingPage?: boolean;
@@ -177,7 +181,21 @@ export async function inspectPageInBrowser(
   const limits = input.limits;
   const startedAtMs = Date.now();
   const startedAt = new Date(startedAtMs).toISOString();
-  const context = createRunContext(input.runId, input.targetUrl);
+  const context = createRunContext(input.runId, input.targetUrl, {
+    budgetTracker: input.budgetTracker,
+    maxRequests: input.budget?.maxRequests ?? limits.maxRequests,
+    maxTransferBytes: input.budget?.maxTransferBytes ?? limits.maxTransferBytes,
+    proxyLimitToken: input.guardProxy?.limitToken ?? null,
+    getBudgetUsage: () => {
+      const b = input.budget?.getStats();
+      const p = input.guardProxy?.getStats();
+      return {
+        requestsUsed: b?.requestsUsed ?? resources.browserGuardState?.getRequestCount() ?? 0,
+        bytesTransferred: b?.bytesTransferred ?? p?.bytesTransferred ?? 0,
+      };
+    },
+  });
+  let observedRequestCount = 0;
   const modules = input.modules ?? createDefaultCheckModules();
 
   const resources: {
@@ -205,6 +223,12 @@ export async function inspectPageInBrowser(
     });
 
     resources.page = await resources.browserContext.newPage();
+    resources.page.on('request', (req) => {
+      const u = req.url();
+      if (u.startsWith('http://') || u.startsWith('https://')) {
+        observedRequestCount += 1;
+      }
+    });
 
     if (isStrictPublic) {
       resources.browserGuardState = await attachBrowserSecurityGuards({
@@ -217,6 +241,7 @@ export async function inspectPageInBrowser(
         lookupFn: input.lookupFn,
         allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
         onPolicyBlock: (event) => context.addPolicyBlockEvent(event),
+        onTransportFailure: (event) => context.addTransportFailureEvent(event),
         onRedirectHop: (hop) => context.addRedirectHop(hop),
         onRedirectHandoff: (abortedUrl) => context.markRedirectHandoffUrl(abortedUrl),
         onLimitation: (limitation) => context.addLimitation(limitation),
@@ -248,7 +273,11 @@ export async function inspectPageInBrowser(
     pageSummary = loadOutcome.summary;
 
     const observationStart = Date.now();
-    if (limits.observationWindowMs > 0) {
+    const skipWaitAfterImmediateNavFailure =
+      !pageSummary.navigationSucceeded &&
+      pageSummary.httpStatus === null &&
+      context.transportFailureUrls.size > 0;
+    if (limits.observationWindowMs > 0 && !skipWaitAfterImmediateNavFailure) {
       input.onStep?.('Observing delayed JavaScript and network events');
       await resources.page.waitForTimeout(limits.observationWindowMs);
     }
@@ -282,7 +311,11 @@ export async function inspectPageInBrowser(
       resources.screenshot?.buffer ?? null,
     );
 
-    if (pageSummary.navigationSucceeded && pageSummary.httpStatus === 200) {
+    if (
+      pageSummary.navigationSucceeded &&
+      pageSummary.httpStatus === 200 &&
+      !input.budget?.hasAnyLimitReached()
+    ) {
       const soft404Signals = await collectSoft404Signals(resources.page);
       const soft404Finding = evaluateSoft404Candidate(
         soft404Signals,
@@ -295,7 +328,11 @@ export async function inspectPageInBrowser(
       }
     }
 
-    if (input.afterRender && pageSummary.navigationSucceeded) {
+    if (
+      input.afterRender &&
+      pageSummary.navigationSucceeded &&
+      !input.budget?.hasAnyLimitReached()
+    ) {
       await input.afterRender(resources.page);
     }
   };
@@ -383,6 +420,7 @@ export async function inspectPageInBrowser(
       limitations: context.limitations,
       findings: correlated.findings,
       classificationCounts: correlated.classificationCounts,
+      observedRequestCount,
       screenshot: resources.screenshot,
       engineError: null,
     };
@@ -429,6 +467,7 @@ export async function inspectPageInBrowser(
       limitations: context.limitations,
       findings: partialFindings,
       classificationCounts: countClassifications(partialFindings),
+      observedRequestCount,
       screenshot: null,
       engineError: {
         code,
@@ -514,6 +553,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
         limitations: [...context.limitations, ...correlated.additionalLimitations],
         findings: correlated.findings,
         classificationCounts: correlated.classificationCounts,
+        observedRequestCount: 0,
         screenshot: null,
         engineError: null,
       };
@@ -593,6 +633,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       limitations: [],
       findings: [],
       classificationCounts: countClassifications([]),
+      observedRequestCount: 0,
       screenshot: null,
       engineError: {
         code: 'ENGINE_EXECUTION_ERROR',

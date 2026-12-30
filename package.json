@@ -23,6 +23,7 @@
     "test": "npm run build:packages && vitest run",
     "test:watch": "vitest",
     "test:e2e": "npm run build:packages && playwright test --config tests/e2e/playwright.config.ts",
+    "benchmark": "npm run build:packages && tsx packages/engine/src/benchmark/cli.ts",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run test && npm run build",
     "playwright:install": "playwright install chromium",
     "hooks:install": "git config core.hooksPath .githooks"

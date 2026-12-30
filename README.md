@@ -2,7 +2,7 @@
 
 **SiteLens QA** is a local-first, modular automated website and web application testing platform built with TypeScript, React, Express, and Playwright. It is designed to inspect websites deterministically, capture reproducible evidence (findings + screenshots), and evolve over time into a commercial QA service tool or standalone SaaS platform.
 
-> **Current Stage:** Phase 2C (Advanced Diagnostics, Finding Accuracy & Evidence Quality)  
+> **Current Stage:** Phase 2D (Engine Reliability, Diagnostic Accuracy, Validation & Optimization)  
 > **Three Distinct Modes:**
 >
 > - **Demonstration Mode (`Demo Fixtures`):** Permanent controlled single-page fixtures (`/healthy` and `/faulty` on `127.0.0.1:4174`).
@@ -55,6 +55,7 @@
 | `npm run format:check`       | Verify formatting without modifying files                                              |
 | `npm run test`               | Run Vitest unit and integration tests (includes real Chromium engine & API tests)      |
 | `npm run test:e2e`           | Run Playwright end-to-end test against the full running dashboard                      |
+| `npm run benchmark`          | Run 7-group controlled diagnostic validation benchmark and 3-run repeatability checks  |
 | `npm run check`              | Run `typecheck`, `lint`, `format:check`, `test`, and `build` in sequence               |
 | `npm run playwright:install` | Install Playwright's Chromium binary locally                                           |
 | `npm run hooks:install`      | Enable the local `.githooks/post-commit` auto-push backup hook                         |

@@ -140,14 +140,41 @@ export const RobotsStatusSchema = z.enum([
 ]);
 export type RobotsStatus = z.infer<typeof RobotsStatusSchema>;
 
+export const BudgetExhaustionKindSchema = z.enum([
+  'request_limit',
+  'byte_limit',
+  'time_limit',
+  'screenshot_limit',
+  'url_inventory_limit',
+  'queue_size_limit',
+  'link_check_limit',
+]);
+export type BudgetExhaustionKind = z.infer<typeof BudgetExhaustionKindSchema>;
+
+export const BudgetExhaustionSummarySchema = z.object({
+  kind: BudgetExhaustionKindSchema,
+  configuredMax: z.number().nonnegative(),
+  countedUsage: z.number().nonnegative(),
+  blockedAttempts: z.number().int().nonnegative().default(0),
+  firstAffectedPage: z.string().nullable().default(null),
+  affectedPages: z.array(z.string()).default([]),
+  sampleResources: z.array(z.string()).default([]),
+  firstTimestamp: z.string().datetime(),
+  latestTimestamp: z.string().datetime(),
+  impactSummary: z.string().min(1),
+});
+export type BudgetExhaustionSummary = z.infer<typeof BudgetExhaustionSummarySchema>;
+
 export const CrawlProgressSchema = z.object({
   currentPageUrl: z.string().nullable().default(null),
   pagesDiscovered: z.number().int().nonnegative().default(0),
   pagesAttempted: z.number().int().nonnegative().default(0),
   pagesInspected: z.number().int().nonnegative().default(0),
+  pagesPartial: z.number().int().nonnegative().default(0),
   pagesPending: z.number().int().nonnegative().default(0),
   pagesFailed: z.number().int().nonnegative().default(0),
   pagesSkipped: z.number().int().nonnegative().default(0),
+  pagesUnattempted: z.number().int().nonnegative().default(0),
   linksChecked: z.number().int().nonnegative().default(0),
   totalUniqueLinks: z.number().int().nonnegative().default(0),
   elapsedMs: z.number().nonnegative().default(0),
@@ -159,6 +186,7 @@ export const CrawlProgressSchema = z.object({
   bytesTransferred: z.number().int().nonnegative().default(0),
   screenshotBytesStored: z.number().int().nonnegative().default(0),
   robotsStatus: RobotsStatusSchema.default('not_checked'),
+  budgetExhaustions: z.array(BudgetExhaustionSummarySchema).default([]),
 });
 export type CrawlProgress = z.infer<typeof CrawlProgressSchema>;
 
@@ -168,9 +196,11 @@ export function emptyCrawlProgress(): CrawlProgress {
     pagesDiscovered: 0,
     pagesAttempted: 0,
     pagesInspected: 0,
+    pagesPartial: 0,
     pagesPending: 0,
     pagesFailed: 0,
     pagesSkipped: 0,
+    pagesUnattempted: 0,
     linksChecked: 0,
     totalUniqueLinks: 0,
     elapsedMs: 0,
@@ -182,6 +212,7 @@ export function emptyCrawlProgress(): CrawlProgress {
     bytesTransferred: 0,
     screenshotBytesStored: 0,
     robotsStatus: 'not_checked',
+    budgetExhaustions: [],
   };
 }
 

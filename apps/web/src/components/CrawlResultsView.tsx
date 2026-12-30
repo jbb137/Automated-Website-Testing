@@ -262,6 +262,10 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
           <div className="mt-1 text-[11px] text-slate-500">
             {coverageBreakdown.full} completed · {coverageBreakdown.partial} partial ·{' '}
             {coverageBreakdown.blocked + coverageBreakdown.unusable} blocked/unusable
+            {(progress?.pagesSkipped ?? 0) > 0 ? ` · ${progress!.pagesSkipped} skipped` : ''}
+            {(progress?.pagesUnattempted ?? 0) > 0
+              ? ` · ${progress!.pagesUnattempted} unattempted`
+              : ''}
           </div>
         </div>
 
@@ -342,7 +346,9 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
         </div>
       </section>
 
-      {(run.limitations.length > 0 || (run.crawlConfig?.excludedPaths?.length ?? 0) > 0) && (
+      {(run.limitations.length > 0 ||
+        (run.crawlConfig?.excludedPaths?.length ?? 0) > 0 ||
+        (progress?.budgetExhaustions?.length ?? 0) > 0) && (
         <section
           aria-label="Crawl limitations"
           className="rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs text-sky-950"
@@ -358,6 +364,16 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
                 <span className="font-mono">{run.crawlConfig!.excludedPaths.join(', ')}</span>
               </li>
             )}
+            {(progress?.budgetExhaustions ?? []).map((b) => (
+              <li key={`budget-${b.kind}`}>
+                <strong>Budget exhausted ({b.kind.replace(/_/g, ' ')}):</strong>{' '}
+                <span className="font-mono">
+                  {b.countedUsage} / {b.configuredMax}
+                </span>{' '}
+                ({b.blockedAttempts} blocked attempt{b.blockedAttempts === 1 ? '' : 's'}
+                {b.firstAffectedPage ? `, first at ${b.firstAffectedPage}` : ''})
+              </li>
+            ))}
             {run.limitations.map((item) => (
               <li key={item.code}>
                 {item.message}

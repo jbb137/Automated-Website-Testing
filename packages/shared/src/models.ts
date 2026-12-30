@@ -89,6 +89,8 @@ export const FindingCategorySchema = z.enum([
   'access_restricted',
   'rate_limited',
   'policy_blocked',
+  'proxy_error',
+  'resource_limit',
   'broken_link',
   'soft_404_suspected',
 ]);

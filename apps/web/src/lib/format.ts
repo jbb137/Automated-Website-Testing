@@ -70,6 +70,10 @@ export function categoryLabel(category: FindingCategory): string {
       return 'Rate Limited';
     case 'policy_blocked':
       return 'Policy Blocked';
+    case 'proxy_error':
+      return 'Proxy / Transport Error';
+    case 'resource_limit':
+      return 'Resource Budget Limit';
     case 'broken_link':
       return 'Broken Link';
     case 'soft_404_suspected':

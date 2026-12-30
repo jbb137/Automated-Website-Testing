@@ -1,7 +1,7 @@
 # Project Status — SiteLens QA
 
 **Last Updated:** 2026-12-29  
-**Current Milestone:** Phase 2C (Advanced Diagnostics, Finding Accuracy & Evidence Quality) — **Complete (Pending User Review)**
+**Current Milestone:** Phase 2D (Engine Reliability, Diagnostic Accuracy, Validation & Optimization) — **Complete (Pending User Review)**
 
 ## Completed Milestones
 
@@ -9,22 +9,22 @@
 - **Phase 2A:** Committed & pushed (`2688a59` on `origin/main`).
 - **Phase 2A.1:** Committed & pushed (`2c2c925` on `origin/main`).
 - **Phase 2B:** Committed & pushed (`a48676e` on `origin/main`).
-- **Phase 2C — Advanced Diagnostics, Finding Accuracy & Evidence Quality (Uncommitted Working Tree — Awaiting Review):**
-  - **2C.1 (Fingerprinting & Grouping):** `packages/shared/src/diagnostics.ts` & `packages/engine/src/diagnostics/fingerprint.ts` — post-sanitization SHA-256 fingerprints normalizing volatile timestamps/UUIDs/hashes/query strings while preserving script/origin identity (`alpha.js` vs `beta.js` stay separate; inline same-origin storage/permission notices group together). Individual page findings remain untouched.
-  - **2C.2 (Classification, Confidence & Dependency Correlation):** `diagnostics/rules.ts`, updated `console-errors.ts`/`page-errors.ts`/`network-failures.ts` (capturing `sourceOrigin`, `sourceResource`, `frameContext`, `isThirdPartySource`, stack-frame script URL), fixed `requestStorageAccess` camelCase gap, added `ReferenceError` ↔ blocked/missing `<script>` correlation, absorbed duplicate same-URL `http_error` + `ERR_ABORTED`, and added qualitative non-numeric `confidence` tiers (`directly_observed`, `supported_by_correlation`, `suspected_relationship`, `requires_manual_verification`, `legacy_unknown`).
-  - **2C.3 (Context-Aware Severity, Templates & Soft-404):** `diagnostics/severity-rules.ts` (decoupled from confidence, fixed `isStartingPage: true` on single-page scans and `evidence_error` `high` precedence), `diagnostics/descriptions.ts` (rule-based templates, zero AI), and `diagnostics/soft-404.ts` (conservative multi-signal HTTP `200` check skipping docs articles discussing `404`).
-  - **2C.4 (Exclusions, Live Progress Sync & Dashboard):** Optional narrow-only `excludedPaths` (up to `20` prefixes enforced server-side across crawler, redirects, and link checker), single-source-of-truth live `findingGroupCounts` + `classificationCounts` pushed during `onProgress`/`onPageCompleted`, `In Progress` status fix (never `"Completed"` or `"No issues"` mid-scan), `FindingGroupsList.tsx` (5 filter dropdowns + search + expandable diagnostics/affected pages/evidence), `GET /api/runs/:runId/groups`, `groups.json` persistence, and `API_VERSION = 0.2.3-phase2c`.
-  - **2C.5 (Controlled Scenarios & Regression):** Added `packages/engine/src/phase2c-diagnostics.test.ts` covering Scenarios A/B, soft-404, dynamic normalization, `excludedPaths` (`0` hits), live progress sync, and pre-2C legacy JSON compatibility. All **50 existing `data/runs/` files** left untouched.
+- **Phase 2C:** Committed & pushed (`362253f` on `origin/main`).
+- **Phase 2D — Engine Reliability, Diagnostic Accuracy, Validation & Optimization (Uncommitted Working Tree — Awaiting Review):**
+  - **Proxy & transport classification:** Separated `onTransportFailure` (`proxy_error` `scan_limitation`) from `onPolicyBlock` in `browser-guard.ts`/`context.ts`, emitted explicit `504`/`502` on pre-CONNECT proxy errors & tagged proxy-cap `429`s with `X-SiteLens-Proxy-Limit` in `guard-proxy.ts`, absorbed duplicate same-URL document failures & redirect-loop hop mismatches (`network-failures.ts` `about:blank` fallback).
+  - **JS dependency causal accuracy:** Added `isPlausibleScriptResource()` (`rules.ts`) enforcing `resourceType === 'script'` (explicitly rejecting `.css`, images, fonts, beacons), removed blanket budget matching from `blockedScriptEvents`, and added cautious budget-condition wording when no specific blocked script is identified.
+  - **Resource-budget exhaustion aggregation:** Added `BudgetExhaustionTracker` (`diagnostics/budget-summary.ts`) consolidating `request_limit`, `byte_limit`, `time_limit`, `screenshot_limit`, `url_inventory_limit`, `queue_size_limit`, and `link_check_limit` into **1** `resource_limit` finding group per category with exact `blockedAttempts`, `configuredMax`, `countedUsage`, `pagesPartial`, and `pagesUnattempted`.
+  - **Soft-404 & diagnostic templates:** Eliminated bare `\b404\b` title false positives (fixes `"HEAD 404 Fallback OK"` with zero URL hardcoding) requiring ≥ 2 contextual signals; tailored `descriptions.ts` for HTTP `404`/`410` (no DNS/TLS/firewall boilerplate), `5xx`, DNS, TLS, redirect loops, timeouts, `proxy_error`, and `resource_limit`.
+  - **Safe crawl optimizations:** Dirty-checked `buildFindingGroups()` in `crawler.ts`, throttled `onProgress` disk persistence (`500ms` unless page/link counts changed) in `run-service.ts`, and skipped unnecessary `observationWindowMs`/`afterRender` after immediate transport failures or budget exhaustion.
+  - **Diagnostic validation benchmark:** Added `packages/engine/src/benchmark/` (`fixtures.ts`, `runner.ts`, `cli.ts`, `npm run benchmark`) covering Groups `A`–`G` + 3-run repeatability across 5 targets, plus `phase2d-reliability.test.ts` (8 tests). API bumped to `0.2.4-phase2d`. All **58 existing `data/runs/` files** left untouched.
 
 ## Known Limitations
 
 - Confidence levels are qualitative evidence tiers, not calibrated probabilities.
-- Soft-404 detection is conservative heuristic detection (`potential_issue` only, never probes synthetic URLs).
-- Automated tests stay strictly offline against local controlled fixtures (no live calls to Google reCAPTCHA or third-party websites).
-- Inherited Phase 2B limits remain: sequential crawling only, query-string & hash-route exclusion, non-MITM HTTPS `CONNECT` method blind spot (enforced in Layer 2), subresource/iframe redirect Layer-1-only checks, and un-scrubbed screenshots.
+- Benchmark metrics reflect deterministic controlled local HTTP fixtures only — not arbitrary real-world websites.
+- Inherited Phase 2B/2C limits remain: sequential crawling only, query-string & hash-route exclusion, non-MITM HTTPS `CONNECT` method blind spot (enforced in Layer 2), subresource/iframe redirect Layer-1-only checks, and un-scrubbed screenshots.
 
 ## Next Steps (Awaiting User Approval)
 
-1. Review `phase_2c_walkthrough.md` and restart `npm run dev` to verify Phase 2C manually.
-2. Optionally supply an explicitly authorized public website URL for live verification.
-3. Approve a local Git checkpoint commit (or GitHub push) for Phase 2C before planning Phase 2D.
+1. Review `phase_2d_walkthrough.md` and restart `npm run dev` to verify Phase 2D (`v0.2.4-phase2d`) manually.
+2. Approve a local Git checkpoint commit (or GitHub push) for Phase 2D before planning Phase 3.

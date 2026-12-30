@@ -15,15 +15,46 @@ export function buildDiagnosticDetails(finding: Finding): DiagnosticDetails {
   if (finding.category === 'soft_404_suspected') {
     return {
       observed:
-        'Page returned HTTP 200 OK while title/heading and short body text resemble a missing-page notice.',
+        'Page returned HTTP 200 OK while title, heading, and/or missing-page body wording resemble a missing-page notice.',
       where,
       whyItMayMatter:
-        'Search engines and automated link checkers treat HTTP 200 responses as valid pages, which can hide dead destinations.',
+        'Automated link checkers and search crawlers interpret HTTP 200 as a valid page, so genuinely missing content returned with status 200 may be harder to detect.',
       investigation:
-        'Open the URL in a browser to confirm whether the content is genuinely missing. If so, return HTTP 404 or 410 instead of 200.',
+        'Open the URL in a normal browser to confirm whether the intended content is missing. If so, configure the server to return HTTP 404 or 410 instead of 200.',
       manualVerificationNeeded: true,
       scannerLimitationsNote:
-        'Heuristic detection only — never confirmed automatically as a broken page.',
+        'Heuristic check only — requires manual verification before treating as a defect.',
+    };
+  }
+
+  if (finding.category === 'proxy_error') {
+    return {
+      observed: finding.description,
+      where,
+      whyItMayMatter:
+        'This failure occurred in the local scan proxy or transport connection before receiving a complete HTTP response, so the page could not be inspected.',
+      investigation:
+        'Re-run the scan to check whether the connection issue was transient. If it persists, verify local network stability and whether the target closed connections unexpectedly.',
+      manualVerificationNeeded: true,
+      scannerLimitationsNote:
+        'Scanner-side or ambiguous transport limitation — not confirmed as a website defect.',
+    };
+  }
+
+  if (finding.category === 'resource_limit') {
+    const configuredMax = finding.evidence.configuredMax ?? 'configured limit';
+    const countedUsage = finding.evidence.countedUsage ?? 'unknown';
+    const blockedAttempts = finding.evidence.blockedAttempts ?? 1;
+    return {
+      observed: `Scan-wide budget limit reached (${String(countedUsage)} / ${String(configuredMax)}; ${String(blockedAttempts)} blocked attempt(s)).`,
+      where,
+      whyItMayMatter:
+        'Additional requests, pages, or evidence beyond the configured cap were stopped to keep local scans bounded, leaving inspection coverage partial.',
+      investigation:
+        'Exclude low-value sections via Optional Excluded Path Prefixes, disable broken-link checks, or select a larger crawl preset if additional coverage is needed.',
+      manualVerificationNeeded: true,
+      scannerLimitationsNote:
+        'Resource-budget exhaustion is a scan limitation, not a website defect. Related blocked attempts are aggregated into this single finding.',
     };
   }
 
@@ -67,9 +98,10 @@ export function buildDiagnosticDetails(finding: Finding): DiagnosticDetails {
     return {
       observed: `Internal hyperlink returned confirmed HTTP ${httpStatus ?? '404/410'} after verification.`,
       where,
-      whyItMayMatter: 'Visitors following this link land on an unavailable page.',
+      whyItMayMatter:
+        'Visitors following this link may land on an unavailable page unless redirected or updated.',
       investigation:
-        'Update or remove the link on all listed source pages, or add an appropriate redirect if the destination moved.',
+        'Verify the source link destination, check whether the intended page still exists or moved, inspect applicable redirects, and update or remove the link on the listed source pages.',
       manualVerificationNeeded: false,
       scannerLimitationsNote: null,
     };
@@ -113,15 +145,89 @@ export function buildDiagnosticDetails(finding: Finding): DiagnosticDetails {
   }
 
   if (finding.category === 'navigation') {
+    const errorKind = String(finding.evidence.errorKind ?? '');
+    if (httpStatus === 404 || httpStatus === 410) {
+      return {
+        observed: `Main document returned HTTP ${httpStatus}.`,
+        where,
+        whyItMayMatter:
+          'This URL does not currently serve an active page (missing or permanently removed).',
+        investigation:
+          'Verify the source link destination, check whether the intended page still exists, inspect applicable routing and redirects, and update or remove references pointing here.',
+        manualVerificationNeeded: false,
+        scannerLimitationsNote: null,
+      };
+    }
+    if (httpStatus !== null && httpStatus >= 500) {
+      return {
+        observed: `Main document returned server error HTTP ${httpStatus}.`,
+        where,
+        whyItMayMatter:
+          'The server encountered an error while generating this page, preventing normal inspection.',
+        investigation:
+          'Check server/application logs and recent deployments for this route, then re-scan to confirm whether the failure persists.',
+        manualVerificationNeeded: true,
+        scannerLimitationsNote: null,
+      };
+    }
+    if (errorKind === 'dns_failure') {
+      return {
+        observed: finding.description,
+        where,
+        whyItMayMatter: 'The hostname could not be resolved, preventing navigation.',
+        investigation:
+          'Verify domain spelling and confirm DNS A/AAAA/CNAME records resolve correctly.',
+        manualVerificationNeeded: true,
+        scannerLimitationsNote: null,
+      };
+    }
+    if (errorKind === 'tls_error') {
+      return {
+        observed: finding.description,
+        where,
+        whyItMayMatter:
+          'TLS certificate verification failed, so the scanner refused to load the page.',
+        investigation:
+          'Inspect certificate expiration, hostname coverage, and intermediate chain configuration.',
+        manualVerificationNeeded: true,
+        scannerLimitationsNote:
+          'SiteLens QA enforces strict TLS validation and never bypasses certificate errors.',
+      };
+    }
+    if (errorKind === 'redirect_loop') {
+      return {
+        observed: finding.description,
+        where,
+        whyItMayMatter: 'Circular redirects prevent browsers from reaching a final page.',
+        investigation:
+          'Inspect HTTP Location headers and server rewrite/redirect rules for this URL path.',
+        manualVerificationNeeded: false,
+        scannerLimitationsNote: null,
+      };
+    }
+    if (errorKind === 'timeout') {
+      return {
+        observed: finding.description,
+        where,
+        whyItMayMatter: 'The page did not finish loading within the configured navigation timeout.',
+        investigation:
+          'Check server response latency and whether large or stalled subresources delay the load event.',
+        manualVerificationNeeded: true,
+        scannerLimitationsNote: null,
+      };
+    }
     return {
       observed: finding.description,
       where,
       whyItMayMatter:
         'The target document did not load cleanly, preventing inspection of its intended content.',
       investigation:
-        'Check server response status, DNS records, TLS certificate validity, redirect configuration, and firewall rules for this URL.',
-      manualVerificationNeeded: finding.classification !== 'detected_issue',
-      scannerLimitationsNote: null,
+        'Re-run the scan and open the URL in a normal browser to determine whether the connection failure is reproducible.',
+      manualVerificationNeeded: true,
+      scannerLimitationsNote:
+        finding.classification === 'scan_limitation'
+          ? 'Cause of this transport failure is ambiguous and not confirmed as a website defect.'
+          : null,
     };
   }
 

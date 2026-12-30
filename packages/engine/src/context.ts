@@ -14,6 +14,12 @@ import {
   type ScanLimitation,
 } from '@sitelens/shared';
 import type { PolicyBlockRecord } from './correlation.js';
+import {
+  BudgetExhaustionTracker,
+  budgetExhaustionKindFromReasonCode,
+  budgetExhaustionTitle,
+} from './diagnostics/budget-summary.js';
+import type { TransportFailureEvent } from './security/browser-guard.js';
 import type { PolicyBlockEvent } from './security/guard-proxy.js';
 
 export interface PendingFindingInput {
@@ -45,8 +51,13 @@ export interface RunContext {
   readonly policyBlockedUrls: Set<string>;
   readonly redirectChain: RedirectHop[];
   readonly limitations: ScanLimitation[];
+  readonly budgetTracker: BudgetExhaustionTracker;
+  readonly transportFailureUrls: Set<string>;
+  readonly proxyLimitToken: string | null;
+  isInternalProxyLimitHeader(headerValue: string | undefined): boolean;
   addFinding(input: PendingFindingInput): Finding;
   addPolicyBlockEvent(event: PolicyBlockEvent): void;
+  addTransportFailureEvent(event: TransportFailureEvent): void;
   addRedirectHop(hop: RedirectHop): void;
   addLimitation(limitation: ScanLimitation): void;
   markNetworkErrorUrl(url: string): void;
@@ -59,17 +70,34 @@ export interface RunContext {
   attachScreenshotToFindings(artifactId: string): void;
 }
 
-export function createRunContext(runId: string, requestedUrl: string): RunContext {
+export interface CreateRunContextOptions {
+  budgetTracker?: BudgetExhaustionTracker;
+  maxRequests?: number;
+  maxTransferBytes?: number;
+  proxyLimitToken?: string | null;
+  getBudgetUsage?: () => { requestsUsed: number; bytesTransferred: number };
+}
+
+export function createRunContext(
+  runId: string,
+  requestedUrl: string,
+  options: CreateRunContextOptions = {},
+): RunContext {
   const redactedRequested = redactSensitiveUrl(requestedUrl);
   const findings: Finding[] = [];
   const policyEvents: PolicyBlockRecord[] = [];
   const networkFailedUrls = new Set<string>();
   const policyBlockedUrls = new Set<string>();
+  const transportFailureUrls = new Set<string>();
   const redirectHandoffCounts = new Map<string, number>();
   const policyBlockKeys = new Set<string>();
+  const transportFailureKeys = new Set<string>();
+  const budgetFindingByKind = new Map<string, Finding>();
+  const budgetTracker = options.budgetTracker ?? new BudgetExhaustionTracker();
   const redirectChain: RedirectHop[] = [];
   const limitationsMap = new Map<string, ScanLimitation>();
   let restrictedOrRateLimited = false;
+  let budgetPolicyEventCount = 0;
 
   const getLimitations = (): ScanLimitation[] => Array.from(limitationsMap.values());
 
@@ -80,7 +108,15 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
     policyEvents,
     networkFailedUrls,
     policyBlockedUrls,
+    transportFailureUrls,
+    proxyLimitToken: options.proxyLimitToken ?? null,
     redirectChain,
+    budgetTracker,
+    isInternalProxyLimitHeader(headerValue: string | undefined): boolean {
+      const token = options.proxyLimitToken;
+      if (!token || !headerValue) return false;
+      return headerValue === `${token}:request` || headerValue === `${token}:byte`;
+    },
     get limitations(): ScanLimitation[] {
       return getLimitations();
     },
@@ -133,7 +169,85 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
         timestampMs: Number.isNaN(timestampMs) ? Date.now() : timestampMs,
         isTopLevel: Boolean(event.isTopLevel),
         ...(event.method ? { method: event.method } : {}),
+        ...(event.resourceType ? { resourceType: event.resourceType } : {}),
+        isPolicyBlock: event.isPolicyBlock ?? true,
       };
+
+      const budgetKind = budgetExhaustionKindFromReasonCode(event.reasonCode);
+      if (budgetKind) {
+        // Bound retained raw budget events in memory while preserving exact blockedAttempts counts.
+        if (budgetPolicyEventCount < 40 || event.resourceType === 'script') {
+          policyEvents.push(record);
+          budgetPolicyEventCount += 1;
+        }
+        const usage = options.getBudgetUsage?.() ?? { requestsUsed: 0, bytesTransferred: 0 };
+        const configuredMax =
+          budgetKind === 'request_limit'
+            ? (options.maxRequests ?? usage.requestsUsed)
+            : (options.maxTransferBytes ?? usage.bytesTransferred);
+        const countedUsage =
+          budgetKind === 'request_limit' ? usage.requestsUsed : usage.bytesTransferred;
+        const summary = budgetTracker.record({
+          kind: budgetKind,
+          configuredMax,
+          countedUsage,
+          affectedPageUrl: redactedRequested,
+          resourceUrl: redactedTarget,
+          timestamp: event.timestamp,
+          impactSummary:
+            budgetKind === 'request_limit'
+              ? `Additional requests were stopped after reaching the configured limit of ${configuredMax} outgoing requests.`
+              : `Additional data transfers were stopped after reaching the configured limit of ${configuredMax} bytes.`,
+        });
+        const existingFinding = budgetFindingByKind.get(budgetKind);
+        if (existingFinding) {
+          existingFinding.description = `${summary.impactSummary} (${summary.blockedAttempts} blocked attempt(s) across ${summary.affectedPages.length} page(s)).`;
+          existingFinding.evidence = sanitizeEvidenceRecord({
+            reasonCode: event.reasonCode,
+            kind: budgetKind,
+            configuredMax: summary.configuredMax,
+            countedUsage: summary.countedUsage,
+            blockedAttempts: summary.blockedAttempts,
+            firstAffectedPage: summary.firstAffectedPage,
+            affectedPages: summary.affectedPages,
+            sampleResources: summary.sampleResources,
+            firstTimestamp: summary.firstTimestamp,
+            latestTimestamp: summary.latestTimestamp,
+            impactSummary: summary.impactSummary,
+            isConfirmedSiteDefect: false,
+          });
+          return;
+        }
+        const created = this.addFinding({
+          module: 'policy-guard',
+          category: 'resource_limit',
+          classification: 'scan_limitation',
+          severity: 'info',
+          confidence: 'directly_observed',
+          title: budgetExhaustionTitle(budgetKind),
+          description: `${summary.impactSummary} (${summary.blockedAttempts} blocked attempt(s) across ${summary.affectedPages.length} page(s)).`,
+          affectedUrl: redactedRequested,
+          timestamp: event.timestamp,
+          isConfirmedSiteDefect: false,
+          evidence: {
+            reasonCode: event.reasonCode,
+            kind: budgetKind,
+            configuredMax: summary.configuredMax,
+            countedUsage: summary.countedUsage,
+            blockedAttempts: summary.blockedAttempts,
+            firstAffectedPage: summary.firstAffectedPage,
+            affectedPages: summary.affectedPages,
+            sampleResources: summary.sampleResources,
+            firstTimestamp: summary.firstTimestamp,
+            latestTimestamp: summary.latestTimestamp,
+            impactSummary: summary.impactSummary,
+            isConfirmedSiteDefect: false,
+          },
+        });
+        budgetFindingByKind.set(budgetKind, created);
+        return;
+      }
+
       policyEvents.push(record);
 
       const dedupeKey = `${event.reasonCode}|${redactedTarget}`;
@@ -145,8 +259,6 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
       const titleMap: Record<string, string> = {
         METHOD_DISALLOWED: 'HTTP method blocked by observational policy',
         WEBSOCKET_BLOCKED: 'WebSocket connection blocked by scan policy',
-        REQUEST_LIMIT_EXCEEDED: 'Outgoing request limit reached',
-        TRANSFER_LIMIT_EXCEEDED: 'Total transfer byte limit reached',
         REDIRECT_OUT_OF_SCOPE: 'Redirect outside authorized host scope blocked',
         REDIRECT_LOOP: 'Redirect loop stopped by safety policy',
         REDIRECT_LIMIT_EXCEEDED: 'Maximum redirect count exceeded',
@@ -172,6 +284,60 @@ export function createRunContext(runId: string, requestedUrl: string): RunContex
           sourceUrl: redactedSource,
           isTopLevel: record.isTopLevel,
           ...(event.method ? { method: event.method } : {}),
+          ...(event.resourceType ? { resourceType: event.resourceType } : {}),
+          isConfirmedSiteDefect: false,
+        },
+      });
+    },
+    addTransportFailureEvent(event: TransportFailureEvent): void {
+      const redactedTarget = redactSensitiveUrl(event.affectedUrl);
+      const redactedSource = redactSensitiveUrl(event.sourceUrl);
+      transportFailureUrls.add(redactedTarget);
+      transportFailureUrls.add(redactedSource);
+
+      const dedupeKey = `${event.errorKind}|${redactedTarget}`;
+      if (transportFailureKeys.has(dedupeKey)) {
+        return;
+      }
+      transportFailureKeys.add(dedupeKey);
+
+      const isProxy = event.errorKind === 'proxy_error';
+      const titleMap: Record<TransportFailureEvent['errorKind'], string> = {
+        proxy_error: 'Proxy connection failed during navigation',
+        timeout: 'Navigation request timed out',
+        dns_failure: 'Domain DNS resolution failed',
+        tls_error: 'TLS certificate verification failed',
+        connection_failure: 'Navigation connection failed before response',
+      };
+      const descPrefix = isProxy
+        ? 'SiteLens QA local guard proxy connection ended before receiving an upstream response. This is a scanner/transport limitation, not a confirmed website defect.'
+        : event.errorKind === 'timeout'
+          ? 'The navigation request timed out before receiving a response.'
+          : event.errorKind === 'dns_failure'
+            ? 'DNS lookup failed before connecting to the target host.'
+            : event.errorKind === 'tls_error'
+              ? 'TLS certificate verification failed. SiteLens QA does not bypass invalid certificates.'
+              : 'The connection ended before a complete HTTP response was received; cause is ambiguous and not confirmed as a website defect.';
+
+      this.addFinding({
+        module: 'page-load',
+        category: isProxy ? 'proxy_error' : 'navigation',
+        classification: 'scan_limitation',
+        severity: 'info',
+        confidence: isProxy ? 'directly_observed' : 'requires_manual_verification',
+        title: titleMap[event.errorKind],
+        description: `${descPrefix} Detail: ${sanitizeEvidenceText(event.message)}`,
+        affectedUrl: redactedTarget,
+        timestamp: event.timestamp,
+        isConfirmedSiteDefect: false,
+        evidence: {
+          errorKind: event.errorKind,
+          layer: event.layer,
+          sourceUrl: redactedSource,
+          isTopLevel: event.isTopLevel,
+          isPolicyBlock: false,
+          ...(event.resourceType ? { resourceType: event.resourceType } : {}),
+          transportMessage: sanitizeEvidenceText(event.message),
           isConfirmedSiteDefect: false,
         },
       });

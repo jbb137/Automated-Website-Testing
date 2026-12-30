@@ -68,6 +68,17 @@ export function computeFindingFingerprint(finding: Finding): string {
       ? finding.evidence.reasonCode.toLowerCase()
       : '';
 
+  // Scan-wide resource/budget exhaustion findings aggregate strictly by category + reasonCode
+  // so 50 blocked subresources produce ONE meaningful limitation group rather than 50 groups.
+  if (finding.category === 'resource_limit') {
+    const budgetKey = [
+      finding.category,
+      finding.classification,
+      reasonCode || String(finding.evidence.kind ?? 'budget'),
+    ];
+    return createHash('sha256').update(budgetKey.join('||')).digest('hex').slice(0, 16);
+  }
+
   const sourceCandidate = finding.sourceResource ?? finding.affectedUrl;
   const rawNormalizedSource = normalizeResourceForFingerprint(sourceCandidate) ?? '';
   const normalizedPage = normalizeResourceForFingerprint(finding.pageUrl) ?? '';

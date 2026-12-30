@@ -27,6 +27,8 @@ export interface PolicyBlockEvent {
   timestamp: string;
   isTopLevel?: boolean;
   method?: string;
+  resourceType?: string;
+  isPolicyBlock?: boolean;
 }
 
 export interface GuardProxyOptions {
@@ -46,7 +48,10 @@ export interface GuardProxyOptions {
 export interface GuardProxyStats {
   connectionsAccepted: number;
   connectionsBlocked: number;
+  /** Total wire bytes received/counted from upstream before cutoff (may overshoot maxTransferBytes by up to 1 TCP chunk). */
   bytesTransferred: number;
+  /** Total response bytes actually forwarded downstream to the client (never exceeds maxTransferBytes). */
+  bytesForwarded: number;
   byteLimitReached: boolean;
   requestLimitReached: boolean;
 }
@@ -56,9 +61,13 @@ export interface GuardProxyHandle {
   port: number;
   username: string;
   password: string;
+  /** Per-run secret token stamped into proxy-generated X-SiteLens-Proxy-Limit headers to prevent upstream spoofing. */
+  limitToken: string;
   getStats: () => GuardProxyStats;
   close: () => Promise<void>;
 }
+
+const INTERNAL_HEADER_PREFIX = 'x-sitelens-';
 
 const HOP_BY_HOP_HEADERS = new Set([
   'proxy-authorization',
@@ -104,7 +113,12 @@ function parseConnectTarget(rawTarget: string): { hostname: string; port: number
   return { hostname, port };
 }
 
-function respondProxyError(res: ServerResponse, statusCode: number, message: string): void {
+function respondProxyError(
+  res: ServerResponse,
+  statusCode: number,
+  message: string,
+  extraHeaders: Record<string, string> = {},
+): void {
   if (res.headersSent) {
     res.destroy();
     return;
@@ -112,6 +126,7 @@ function respondProxyError(res: ServerResponse, statusCode: number, message: str
   res.writeHead(statusCode, {
     'Content-Type': 'text/plain; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(message);
 }
@@ -121,10 +136,14 @@ function respondTunnelError(
   statusCode: number,
   statusText: string,
   body: string,
+  extraHeaders: Record<string, string> = {},
 ): void {
   if (!socket.destroyed) {
+    const headerLines = Object.entries(extraHeaders)
+      .map(([k, v]) => `${k}: ${v}\r\n`)
+      .join('');
     socket.write(
-      `HTTP/1.1 ${statusCode} ${statusText}\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+      `HTTP/1.1 ${statusCode} ${statusText}\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(body)}\r\n${headerLines}Connection: close\r\n\r\n${body}`,
     );
     socket.end();
     socket.destroy();
@@ -139,11 +158,12 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
   const maxRequests = options.maxRequests ?? DEFAULT_EXTERNAL_SCAN_LIMITS.maxRequests;
   const maxTransferBytes =
     options.maxTransferBytes ?? DEFAULT_EXTERNAL_SCAN_LIMITS.maxTransferBytes;
-  const connectTimeoutMs = options.connectTimeoutMs ?? 5_000;
+  const connectTimeoutMs = options.connectTimeoutMs ?? 10_000;
   const idleTimeoutMs = options.idleTimeoutMs ?? 15_000;
 
   const username = 'sitelens';
   const password = randomBytes(24).toString('hex');
+  const limitToken = randomBytes(16).toString('hex');
   const expectedAuthBuffer = Buffer.from(
     Buffer.from(`${username}:${password}`, 'utf8').toString('base64'),
     'utf8',
@@ -153,6 +173,7 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
     connectionsAccepted: 0,
     connectionsBlocked: 0,
     bytesTransferred: 0,
+    bytesForwarded: 0,
     byteLimitReached: false,
     requestLimitReached: false,
   };
@@ -273,7 +294,9 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
           'info',
         );
       }
-      respondProxyError(res, 429, 'Request limit reached.');
+      respondProxyError(res, 429, 'Request limit reached.', {
+        'X-SiteLens-Proxy-Limit': `${limitToken}:request`,
+      });
       return;
     }
 
@@ -299,7 +322,8 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
     const outgoingHeaders: Record<string, string | string[]> = {};
     for (const [key, value] of Object.entries(req.headers)) {
       if (value === undefined) continue;
-      if (HOP_BY_HOP_HEADERS.has(key.toLowerCase())) continue;
+      const lower = key.toLowerCase();
+      if (HOP_BY_HOP_HEADERS.has(lower) || lower.startsWith(INTERNAL_HEADER_PREFIX)) continue;
       outgoingHeaders[key] = value;
     }
     outgoingHeaders.host = parsed.host;
@@ -319,7 +343,9 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
         const responseHeaders: Record<string, string | string[]> = {};
         for (const [key, value] of Object.entries(upstreamRes.headers)) {
           if (value === undefined) continue;
-          if (HOP_BY_HOP_HEADERS.has(key.toLowerCase())) continue;
+          const lower = key.toLowerCase();
+          // Strip hop-by-hop and any spoofed internal x-sitelens-* headers sent by an upstream website.
+          if (HOP_BY_HOP_HEADERS.has(lower) || lower.startsWith(INTERNAL_HEADER_PREFIX)) continue;
           responseHeaders[key] = value;
         }
         res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.statusMessage, responseHeaders);
@@ -330,6 +356,7 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
             res.destroy();
           });
           if (ok && !res.destroyed) {
+            stats.bytesForwarded += chunk.byteLength;
             res.write(chunk);
           }
         });
@@ -419,7 +446,9 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
           'info',
         );
       }
-      respondTunnelError(sock, 429, 'Too Many Requests', 'Connection limit reached.');
+      respondTunnelError(sock, 429, 'Too Many Requests', 'Connection limit reached.', {
+        'X-SiteLens-Proxy-Limit': `${limitToken}:request`,
+      });
       return;
     }
 
@@ -451,7 +480,14 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
     });
     trackSocket(upstreamSocket);
 
+    let tunnelEstablished = false;
+    let connectTimedOut = false;
+
     upstreamSocket.setTimeout(connectTimeoutMs, () => {
+      connectTimedOut = true;
+      if (!tunnelEstablished) {
+        respondTunnelError(sock, 504, 'Gateway Timeout', 'Upstream CONNECT timed out.');
+      }
       upstreamSocket.destroy(new Error('CONNECT upstream timeout.'));
     });
 
@@ -464,6 +500,7 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
         return;
       }
 
+      tunnelEstablished = true;
       sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (head.byteLength > 0) {
         const ok = consumeBytes(head.byteLength, affectedUrl, () => {
@@ -491,6 +528,7 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
           upstreamSocket.destroy();
         });
         if (ok && !sock.destroyed) {
+          stats.bytesForwarded += chunk.byteLength;
           sock.write(chunk);
         }
       });
@@ -504,16 +542,19 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
       if (!upstreamSocket.destroyed) upstreamSocket.destroy();
     };
 
-    sock.on('timeout', destroyBoth);
+    sock.on('timeout', () => {
+      if (!tunnelEstablished) {
+        respondTunnelError(sock, 504, 'Gateway Timeout', 'Proxy client socket timed out.');
+      }
+      destroyBoth();
+    });
     upstreamSocket.on('timeout', destroyBoth);
     sock.on('error', destroyBoth);
     upstreamSocket.on('error', () => {
-      if (!upstreamSocket.connecting) {
-        destroyBoth();
-      } else {
+      if (!tunnelEstablished && !connectTimedOut) {
         respondTunnelError(sock, 502, 'Bad Gateway', 'Upstream connection failed.');
-        upstreamSocket.destroy();
       }
+      destroyBoth();
     });
   };
 
@@ -551,6 +592,7 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
     port: address.port,
     username,
     password,
+    limitToken,
     getStats: () => ({ ...stats }),
     close: async () => {
       for (const socket of activeSockets) {

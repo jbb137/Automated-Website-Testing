@@ -11,6 +11,18 @@ import {
 import type { CrawlBudget } from './crawl-budget.js';
 import type { PolicyBlockEvent } from './guard-proxy.js';
 import { validateExternalUrlWithDns, type DnsLookupFn } from './ip-check.js';
+import { isProxyTransportErrorMessage } from '../diagnostics/rules.js';
+
+export interface TransportFailureEvent {
+  errorKind: 'proxy_error' | 'timeout' | 'dns_failure' | 'tls_error' | 'connection_failure';
+  message: string;
+  sourceUrl: string;
+  affectedUrl: string;
+  layer: 'browser_guard';
+  timestamp: string;
+  isTopLevel: boolean;
+  resourceType?: string;
+}
 
 export function buildHardenedChromiumArgs(): string[] {
   return [
@@ -38,6 +50,7 @@ export interface BrowserGuardOptions {
   lookupFn?: DnsLookupFn;
   allowPrivateNetworkForTest?: boolean;
   onPolicyBlock: (event: PolicyBlockEvent) => void;
+  onTransportFailure?: (event: TransportFailureEvent) => void;
   onRedirectHop: (hop: RedirectHop) => void;
   onRedirectHandoff?: (abortedUrl: string) => void;
   onLimitation: (limitation: ScanLimitation) => void;
@@ -109,6 +122,21 @@ export async function attachBrowserSecurityGuards(
   });
 
   // Block outgoing WebSockets conservatively during observational scans.
+  const classifyFetchFailureKind = (message: string): TransportFailureEvent['errorKind'] => {
+    if (isProxyTransportErrorMessage(message)) return 'proxy_error';
+    const upper = message.toUpperCase();
+    if (upper.includes('TIMEOUT') || upper.includes('TIMED_OUT') || upper.includes('TIMED OUT')) {
+      return 'timeout';
+    }
+    if (upper.includes('ERR_NAME_NOT_RESOLVED') || upper.includes('ENOTFOUND')) {
+      return 'dns_failure';
+    }
+    if (upper.includes('ERR_CERT_') || upper.includes('ERR_SSL_') || upper.includes('TLS')) {
+      return 'tls_error';
+    }
+    return 'connection_failure';
+  };
+
   await context.routeWebSocket('**/*', (ws) => {
     websocketCount += 1;
     options.onPolicyBlock({
@@ -118,6 +146,7 @@ export async function attachBrowserSecurityGuards(
       layer: 'browser_guard',
       severity: 'info',
       timestamp: new Date().toISOString(),
+      resourceType: 'websocket',
     });
     options.onLimitation({
       code: 'WEBSOCKET_BLOCKED',
@@ -136,6 +165,7 @@ export async function attachBrowserSecurityGuards(
     severity: 'info' | 'medium' | 'high',
     isTopLevel: boolean,
     method?: string,
+    resourceType?: string,
   ): Promise<void> => {
     if (isTopLevel) {
       topLevelPolicyBlocked = true;
@@ -150,6 +180,8 @@ export async function attachBrowserSecurityGuards(
       timestamp: new Date().toISOString(),
       isTopLevel,
       ...(method ? { method } : {}),
+      ...(resourceType ? { resourceType } : {}),
+      isPolicyBlock: true,
     });
     await route.abort('blockedbyclient');
   };
@@ -159,6 +191,7 @@ export async function attachBrowserSecurityGuards(
     const rawUrl = request.url();
     const isTopLevelNavigation =
       request.isNavigationRequest() && request.frame() === page.mainFrame();
+    const resourceType = request.resourceType();
 
     // Permit harmless inline data:/blob: resources only for subresources, never top-level navigation.
     if (rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) {
@@ -222,6 +255,7 @@ export async function attachBrowserSecurityGuards(
         'info',
         isTopLevelNavigation,
         method,
+        resourceType,
       );
       return;
     }
@@ -245,6 +279,7 @@ export async function attachBrowserSecurityGuards(
         'info',
         isTopLevelNavigation,
         method,
+        resourceType,
       );
       return;
     }
@@ -265,6 +300,7 @@ export async function attachBrowserSecurityGuards(
         validation.code.startsWith('DNS_') ? 'medium' : 'high',
         isTopLevelNavigation,
         method,
+        resourceType,
       );
       return;
     }
@@ -279,6 +315,7 @@ export async function attachBrowserSecurityGuards(
         'medium',
         true,
         method,
+        resourceType,
       );
       return;
     }
@@ -432,17 +469,50 @@ export async function attachBrowserSecurityGuards(
       await route.fulfill({ response });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
+      const budgetStats = options.budget?.getStats();
+      if (budgetStats?.requestLimitReached) {
+        await blockRoute(
+          route,
+          'REQUEST_LIMIT_EXCEEDED',
+          `Exceeded maximum outgoing request limit (${budgetStats.maxRequests}).`,
+          rawUrl,
+          rawUrl,
+          'info',
+          true,
+          method,
+          resourceType,
+        );
+        return;
+      }
+      if (budgetStats?.byteLimitReached) {
+        await blockRoute(
+          route,
+          'TRANSFER_LIMIT_EXCEEDED',
+          `Exceeded maximum transfer limit (${budgetStats.maxTransferBytes} bytes).`,
+          rawUrl,
+          rawUrl,
+          'info',
+          true,
+          method,
+          resourceType,
+        );
+        return;
+      }
+      const errorKind = classifyFetchFailureKind(message);
+      const now = new Date().toISOString();
+      if (options.onTransportFailure) {
+        options.onTransportFailure({
+          errorKind,
+          message: message.slice(0, 400),
+          sourceUrl: redactSensitiveUrl(rawUrl),
+          affectedUrl: redactSensitiveUrl(rawUrl),
+          layer: 'browser_guard',
+          timestamp: now,
+          isTopLevel: true,
+          resourceType,
+        });
+      }
       await route.abort('failed');
-      options.onPolicyBlock({
-        reasonCode: 'NAVIGATION_FETCH_ERROR',
-        message: `Top-level request failed before completion: ${message.slice(0, 300)}`,
-        sourceUrl: redactSensitiveUrl(rawUrl),
-        affectedUrl: redactSensitiveUrl(rawUrl),
-        layer: 'browser_guard',
-        severity: 'medium',
-        timestamp: new Date().toISOString(),
-        isTopLevel: true,
-      });
     }
   });
 

@@ -34,6 +34,22 @@ export function assessFindingSeverity(
     };
   }
 
+  if (finding.category === 'proxy_error') {
+    return {
+      severity: 'info',
+      severityReason:
+        'Local guard proxy or transport connection failed before receiving a complete HTTP response; not confirmed as a website defect.',
+    };
+  }
+
+  if (finding.category === 'resource_limit') {
+    return {
+      severity: 'info',
+      severityReason:
+        'Scan-wide resource budget limit reached; related blocked attempts are aggregated as a coverage limitation rather than website defects.',
+    };
+  }
+
   if (finding.classification === 'informational') {
     return {
       severity: 'info',

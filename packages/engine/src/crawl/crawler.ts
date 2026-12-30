@@ -10,6 +10,7 @@ import {
   resolveCrawlLimitsSnapshot,
   sanitizeEvidenceRecord,
   sanitizeEvidenceText,
+  type BudgetExhaustionKind,
   type ClassificationCounts,
   type CrawlConfig,
   type CrawlLimitsSnapshot,
@@ -31,6 +32,7 @@ import {
   type SiteOutcome,
   type TerminationReason,
 } from '@sitelens/shared';
+import { BudgetExhaustionTracker, budgetExhaustionTitle } from '../diagnostics/budget-summary.js';
 import { buildDiagnosticDetails } from '../diagnostics/descriptions.js';
 import { buildFindingGroups, computeFindingFingerprint } from '../diagnostics/fingerprint.js';
 import { extractOriginSafe } from '../diagnostics/rules.js';
@@ -161,10 +163,14 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
     maxConnections: Math.max(crawlLimits.maxRequests * 2, 120),
   });
 
+  const budgetTracker = new BudgetExhaustionTracker();
+  const budgetFindingByKind = new Map<BudgetExhaustionKind, Finding>();
   const progress: CrawlProgress = emptyCrawlProgress();
   const pageSummaries: CrawlPageSummary[] = [];
   const pageRecords: CrawlPageRecord[] = [];
   const aggregatedFindings: Finding[] = [];
+  let findingsVersion = 0;
+  let groupedVersion = -1;
   const limitationsMap = new Map<string, ScanLimitation>();
   const addLimitation = (lim: ScanLimitation) => {
     limitationsMap.set(lim.code, {
@@ -309,19 +315,23 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
   let latestGroups: FindingGroup[] = [];
   let latestGroupCounts: FindingGroupCounts = emptyFindingGroupCounts();
 
-  const syncProgressStats = () => {
+  const syncProgressStats = (forceRegroup = false) => {
     const stats = budget.getStats();
     progress.elapsedMs = Date.now() - startedAtMs;
     progress.pagesPending = queue.length;
     progress.requestsUsed = stats.requestsUsed;
     progress.bytesTransferred = stats.bytesTransferred;
     progress.screenshotBytesStored = screenshotBytesStored;
-    const grouped = buildFindingGroups(aggregatedFindings);
-    latestGroups = grouped.groups;
-    latestGroupCounts = grouped.counts;
-    progress.detectedIssuesSoFar = latestGroupCounts.detectedIssueGroups;
-    progress.potentialIssuesSoFar = latestGroupCounts.potentialIssueGroups;
-    progress.limitationsSoFar = latestGroupCounts.scanLimitationGroups;
+    progress.budgetExhaustions = budgetTracker.getAll();
+    if (forceRegroup || groupedVersion !== findingsVersion) {
+      const grouped = buildFindingGroups(aggregatedFindings);
+      latestGroups = grouped.groups;
+      latestGroupCounts = grouped.counts;
+      groupedVersion = findingsVersion;
+      progress.detectedIssuesSoFar = latestGroupCounts.detectedIssueGroups;
+      progress.potentialIssuesSoFar = latestGroupCounts.potentialIssueGroups;
+      progress.limitationsSoFar = latestGroupCounts.scanLimitationGroups;
+    }
   };
 
   const getLiveCounts = () => ({
@@ -329,7 +339,107 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
     findingGroupCounts: { ...latestGroupCounts },
   });
 
+  const upsertBudgetFinding = (
+    kind: BudgetExhaustionKind,
+    configuredMax: number,
+    countedUsage: number,
+    affectedPageUrl: string | null,
+    resourceUrl: string | null,
+    impactSummary: string,
+    reasonCode: string,
+  ) => {
+    const summary = budgetTracker.record({
+      kind,
+      configuredMax,
+      countedUsage,
+      affectedPageUrl,
+      resourceUrl,
+      impactSummary,
+    });
+    const description = `${summary.impactSummary} (${summary.blockedAttempts} blocked attempt(s) across ${summary.affectedPages.length} page(s)).`;
+    const evidence = sanitizeEvidenceRecord({
+      reasonCode,
+      kind,
+      configuredMax: summary.configuredMax,
+      countedUsage: summary.countedUsage,
+      blockedAttempts: summary.blockedAttempts,
+      firstAffectedPage: summary.firstAffectedPage,
+      affectedPages: summary.affectedPages,
+      sampleResources: summary.sampleResources,
+      firstTimestamp: summary.firstTimestamp,
+      latestTimestamp: summary.latestTimestamp,
+      impactSummary: summary.impactSummary,
+      isConfirmedSiteDefect: false,
+    });
+    const existing = budgetFindingByKind.get(kind);
+    if (existing) {
+      existing.description = description;
+      existing.evidence = evidence;
+      existing.diagnostic = buildDiagnosticDetails(existing);
+      findingsVersion += 1;
+      return;
+    }
+    const created: Finding = {
+      id: randomUUID(),
+      runId,
+      module: 'policy-guard',
+      category: 'resource_limit',
+      classification: 'scan_limitation',
+      severity: 'info',
+      severityReason:
+        'Scan-wide resource budget limit reached; related blocked attempts are aggregated as a coverage limitation rather than website defects.',
+      confidence: 'directly_observed',
+      fingerprint: null,
+      sourceOrigin: scope.origin,
+      sourceResource: null,
+      pageUrl: summary.firstAffectedPage ?? redactSensitiveUrl(normalizedStartUrl),
+      frameContext: 'main',
+      isThirdPartySource: false,
+      diagnostic: null,
+      title: budgetExhaustionTitle(kind),
+      description,
+      affectedUrl: redactSensitiveUrl(normalizedStartUrl),
+      evidence,
+      groupingReason:
+        'Aggregated scan-wide budget exhaustion limitation so repeated blocked attempts do not inflate finding counts.',
+      relatedEvents: [],
+      isConfirmedSiteDefect: false,
+      timestamp: summary.firstTimestamp,
+      screenshotArtifactId: null,
+    };
+    created.fingerprint = computeFindingFingerprint(created);
+    created.diagnostic = buildDiagnosticDetails(created);
+    budgetFindingByKind.set(kind, created);
+    aggregatedFindings.push(created);
+    findingsVersion += 1;
+  };
+
   const addFindingOccurrence = (finding: Finding) => {
+    if (finding.category === 'resource_limit') {
+      const kind = String(finding.evidence.kind ?? 'request_limit') as BudgetExhaustionKind;
+      const existing = budgetFindingByKind.get(kind);
+      const summary = budgetTracker.getAll().find((s) => s.kind === kind);
+      if (existing && summary) {
+        existing.description = `${summary.impactSummary} (${summary.blockedAttempts} blocked attempt(s) across ${summary.affectedPages.length} page(s)).`;
+        existing.evidence = sanitizeEvidenceRecord({
+          ...existing.evidence,
+          configuredMax: summary.configuredMax,
+          countedUsage: summary.countedUsage,
+          blockedAttempts: summary.blockedAttempts,
+          firstAffectedPage: summary.firstAffectedPage,
+          affectedPages: summary.affectedPages,
+          sampleResources: summary.sampleResources,
+          firstTimestamp: summary.firstTimestamp,
+          latestTimestamp: summary.latestTimestamp,
+          impactSummary: summary.impactSummary,
+          isConfirmedSiteDefect: false,
+        });
+        existing.diagnostic = buildDiagnosticDetails(existing);
+        findingsVersion += 1;
+        return;
+      }
+      budgetFindingByKind.set(kind, finding);
+    }
     if (!finding.fingerprint) {
       finding.fingerprint = computeFindingFingerprint(finding);
     }
@@ -337,6 +447,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
       finding.diagnostic = buildDiagnosticDetails(finding);
     }
     aggregatedFindings.push(finding);
+    findingsVersion += 1;
   };
 
   progress.pagesDiscovered = 1;
@@ -412,10 +523,17 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
       }
       if (budget.isTimeExpired()) {
         terminationReason = 'time_limit_reached';
-        addLimitation({
-          code: 'TIME_LIMIT_REACHED',
-          message: `Crawl stopped after reaching the ${Math.round(crawlLimits.maxCrawlDurationMs / 1000)}s duration limit.`,
-        });
+        const msg = `Crawl stopped after reaching the ${Math.round(crawlLimits.maxCrawlDurationMs / 1000)}s duration limit.`;
+        addLimitation({ code: 'TIME_LIMIT_REACHED', message: msg });
+        upsertBudgetFinding(
+          'time_limit',
+          crawlLimits.maxCrawlDurationMs,
+          budget.getStats().elapsedMs,
+          progress.currentPageUrl,
+          null,
+          msg,
+          'TIME_LIMIT_REACHED',
+        );
         break;
       }
       if (progress.pagesAttempted >= crawlLimits.maxPagesAttempted) {
@@ -428,18 +546,36 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
       }
       if (budget.getStats().requestLimitReached) {
         terminationReason = 'request_limit_reached';
-        addLimitation({
-          code: 'REQUEST_LIMIT_REACHED',
-          message: `Crawl stopped after reaching the crawl-wide limit of ${crawlLimits.maxRequests} outgoing requests.`,
-        });
+        const msg = `Crawl stopped after reaching the crawl-wide limit of ${crawlLimits.maxRequests} outgoing requests.`;
+        addLimitation({ code: 'REQUEST_LIMIT_REACHED', message: msg });
+        if (!budgetFindingByKind.has('request_limit')) {
+          upsertBudgetFinding(
+            'request_limit',
+            crawlLimits.maxRequests,
+            budget.getStats().requestsUsed,
+            progress.currentPageUrl,
+            null,
+            msg,
+            'REQUEST_LIMIT_EXCEEDED',
+          );
+        }
         break;
       }
       if (budget.getStats().byteLimitReached) {
         terminationReason = 'byte_limit_reached';
-        addLimitation({
-          code: 'BYTE_LIMIT_REACHED',
-          message: `Crawl stopped after reaching the crawl-wide transfer cap of ${crawlLimits.maxTransferBytes} bytes.`,
-        });
+        const msg = `Crawl stopped after reaching the crawl-wide transfer cap of ${crawlLimits.maxTransferBytes} bytes.`;
+        addLimitation({ code: 'BYTE_LIMIT_REACHED', message: msg });
+        if (!budgetFindingByKind.has('byte_limit')) {
+          upsertBudgetFinding(
+            'byte_limit',
+            crawlLimits.maxTransferBytes,
+            budget.getStats().bytesTransferred,
+            progress.currentPageUrl,
+            null,
+            msg,
+            'TRANSFER_LIMIT_EXCEEDED',
+          );
+        }
         break;
       }
 
@@ -490,6 +626,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         browser: resources.browser,
         guardProxy: resources.guardProxy,
         budget,
+        budgetTracker,
         pageDepth: item.depth,
         isStartingPage: item.depth === 0,
         scopePredicate: (candidate) =>
@@ -528,12 +665,21 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
           crawlLimits.maxTotalScreenshotBytes
         ) {
           screenshotBytesStored += pageResult.screenshot.buffer.byteLength;
-        } else if (!screenshotLimitNoted) {
-          screenshotLimitNoted = true;
-          addLimitation({
-            code: 'SCREENSHOT_STORAGE_LIMIT_REACHED',
-            message: `Stopped storing additional screenshots after reaching ${Math.round(crawlLimits.maxTotalScreenshotBytes / (1024 * 1024))} MB limit.`,
-          });
+        } else {
+          const msg = `Stopped storing additional screenshots after reaching ${Math.round(crawlLimits.maxTotalScreenshotBytes / (1024 * 1024))} MB limit.`;
+          if (!screenshotLimitNoted) {
+            screenshotLimitNoted = true;
+            addLimitation({ code: 'SCREENSHOT_STORAGE_LIMIT_REACHED', message: msg });
+          }
+          upsertBudgetFinding(
+            'screenshot_limit',
+            crawlLimits.maxTotalScreenshotBytes,
+            screenshotBytesStored,
+            redactSensitiveUrl(item.url),
+            null,
+            msg,
+            'SCREENSHOT_STORAGE_LIMIT_REACHED',
+          );
         }
       }
 
@@ -562,8 +708,9 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
 
       if (pageResult.executionStatus === 'completed' && pageResult.page.navigationSucceeded) {
         progress.pagesInspected += 1;
-      } else if (pageResult.executionStatus === 'completed') {
-        progress.pagesFailed += 1;
+        if (pageResult.inspectionCoverage === 'partial') {
+          progress.pagesPartial += 1;
+        }
       } else {
         progress.pagesFailed += 1;
       }
@@ -644,7 +791,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         getLiveCounts(),
       );
 
-      // Immediately stop crawl if origin returned HTTP 429 rate limiting on a main page.
+      // Immediately stop crawl if origin returned HTTP 429 rate limiting OR a crawl budget exhausted mid-page.
       if (pageResult.page.httpStatus === 429) {
         terminationReason = 'rate_limited';
         addLimitation({
@@ -652,6 +799,55 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
           message:
             'Stopped crawling remaining pages after target returned HTTP 429 Too Many Requests.',
         });
+        break;
+      }
+      if (budget.getStats().requestLimitReached) {
+        terminationReason = 'request_limit_reached';
+        const msg = `Crawl stopped after reaching the crawl-wide limit of ${crawlLimits.maxRequests} outgoing requests.`;
+        addLimitation({ code: 'REQUEST_LIMIT_REACHED', message: msg });
+        if (!budgetFindingByKind.has('request_limit')) {
+          upsertBudgetFinding(
+            'request_limit',
+            crawlLimits.maxRequests,
+            budget.getStats().requestsUsed,
+            redactSensitiveUrl(item.url),
+            null,
+            msg,
+            'REQUEST_LIMIT_EXCEEDED',
+          );
+        }
+        break;
+      }
+      if (budget.getStats().byteLimitReached) {
+        terminationReason = 'byte_limit_reached';
+        const msg = `Crawl stopped after reaching the crawl-wide transfer cap of ${crawlLimits.maxTransferBytes} bytes.`;
+        addLimitation({ code: 'BYTE_LIMIT_REACHED', message: msg });
+        if (!budgetFindingByKind.has('byte_limit')) {
+          upsertBudgetFinding(
+            'byte_limit',
+            crawlLimits.maxTransferBytes,
+            budget.getStats().bytesTransferred,
+            redactSensitiveUrl(item.url),
+            null,
+            msg,
+            'TRANSFER_LIMIT_EXCEEDED',
+          );
+        }
+        break;
+      }
+      if (budget.isTimeExpired()) {
+        terminationReason = 'time_limit_reached';
+        const msg = `Crawl stopped after reaching the ${Math.round(crawlLimits.maxCrawlDurationMs / 1000)}s duration limit.`;
+        addLimitation({ code: 'TIME_LIMIT_REACHED', message: msg });
+        upsertBudgetFinding(
+          'time_limit',
+          crawlLimits.maxCrawlDurationMs,
+          budget.getStats().elapsedMs,
+          redactSensitiveUrl(item.url),
+          null,
+          msg,
+          'TIME_LIMIT_REACHED',
+        );
         break;
       }
 
@@ -750,17 +946,31 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
             continue;
           }
           if (queuedOrVisited.size >= crawlLimits.maxDiscoveredUrls) {
-            addLimitation({
-              code: 'DISCOVERED_URL_LIMIT_REACHED',
-              message: `Reached maximum discovered URL cap (${crawlLimits.maxDiscoveredUrls}).`,
-            });
+            const msg = `Reached maximum discovered URL cap (${crawlLimits.maxDiscoveredUrls}).`;
+            addLimitation({ code: 'DISCOVERED_URL_LIMIT_REACHED', message: msg });
+            upsertBudgetFinding(
+              'url_inventory_limit',
+              crawlLimits.maxDiscoveredUrls,
+              queuedOrVisited.size,
+              sourcePageRedacted,
+              candidate.url,
+              msg,
+              'DISCOVERED_URL_LIMIT_REACHED',
+            );
             break;
           }
           if (queue.length >= crawlLimits.maxQueueSize) {
-            addLimitation({
-              code: 'QUEUE_SIZE_LIMIT_REACHED',
-              message: `Reached maximum pending queue size (${crawlLimits.maxQueueSize}).`,
-            });
+            const msg = `Reached maximum pending queue size (${crawlLimits.maxQueueSize}).`;
+            addLimitation({ code: 'QUEUE_SIZE_LIMIT_REACHED', message: msg });
+            upsertBudgetFinding(
+              'queue_size_limit',
+              crawlLimits.maxQueueSize,
+              queue.length,
+              sourcePageRedacted,
+              candidate.url,
+              msg,
+              'QUEUE_SIZE_LIMIT_REACHED',
+            );
             break;
           }
 
@@ -846,6 +1056,27 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
       finalSkippedLinks = linkCheckOutcome.skippedLinks;
       finalOutOfScopeLinks = linkCheckOutcome.outOfScopeLinks;
       linkSummary = linkCheckOutcome.summary;
+
+      if (linkCheckOutcome.linkCheckLimitReached) {
+        const msg = `Skipped ${linkCheckOutcome.skippedDueToLinkCapCount} link check(s) after reaching maxUniqueLinkChecks (${crawlLimits.maxUniqueLinkChecks}).`;
+        addLimitation({ code: 'LINK_CHECK_LIMIT_REACHED', message: msg });
+        upsertBudgetFinding(
+          'link_check_limit',
+          crawlLimits.maxUniqueLinkChecks,
+          crawlLimits.maxUniqueLinkChecks,
+          null,
+          null,
+          msg,
+          'LINK_CHECK_LIMIT_REACHED',
+        );
+      }
+      if (linkCheckOutcome.skippedDueToBudgetCount > 0) {
+        addLimitation({
+          code: 'LINK_CHECKS_STOPPED_BY_BUDGET',
+          message: `Skipped ${linkCheckOutcome.skippedDueToBudgetCount} remaining link check(s) because the crawl-wide budget was exhausted.`,
+          count: linkCheckOutcome.skippedDueToBudgetCount,
+        });
+      }
 
       if (linkCheckOutcome.rateLimited && terminationReason === 'queue_exhausted') {
         terminationReason = 'rate_limited';
@@ -940,7 +1171,12 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         finding.severityReason = promoted.severityReason;
       }
     }
-    syncProgressStats();
+    syncProgressStats(true);
+    if (queue.length > 0) {
+      progress.pagesUnattempted = queue.length;
+      progress.pagesPending = 0;
+    }
+    progress.budgetExhaustions = budgetTracker.getAll();
 
     const classificationCounts = countClassifications(aggregatedFindings);
     const completedAllDiscovered =
@@ -1029,7 +1265,12 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
             timestamp: new Date(completedAtMs).toISOString(),
           }
         : null;
-    syncProgressStats();
+    syncProgressStats(true);
+    if (queue.length > 0) {
+      progress.pagesUnattempted = queue.length;
+      progress.pagesPending = 0;
+    }
+    progress.budgetExhaustions = budgetTracker.getAll();
 
     return {
       runId,

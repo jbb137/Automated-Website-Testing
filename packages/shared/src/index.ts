@@ -15,6 +15,8 @@ export {
 } from './targets.js';
 
 export {
+  BudgetExhaustionKindSchema,
+  BudgetExhaustionSummarySchema,
   CRAWL_PRESET_LIMITS,
   CrawlConfigSchema,
   CrawlLimitsSnapshotSchema,
@@ -43,6 +45,8 @@ export {
   emptyCrawlProgress,
   emptyLinkCheckSummary,
   resolveCrawlLimitsSnapshot,
+  type BudgetExhaustionKind,
+  type BudgetExhaustionSummary,
   type CrawlConfig,
   type CrawlLimitsSnapshot,
   type CrawlPreset,

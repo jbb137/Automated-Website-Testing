@@ -45,12 +45,14 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 - Dependency correlation (`ReferenceError` ↔ scanner-blocked or missing `<script>`), same-URL `http_error` + `ERR_ABORTED` absorption, qualitative confidence tiers, context-aware severity rubric, and rule-based actionable diagnostic templates.
 - Conservative multi-signal soft-404 heuristic (`potential_issue` only on already-fetched HTTP `200` pages), narrow-only `excludedPaths`, and synchronized live progress counts (`In Progress`, never `"Completed"` mid-scan).
 
-## Phase 2D — Reporting Exports & Opt-In Discovery Polish _(Next)_
+## Phase 2D — Engine Reliability, Diagnostic Accuracy, Validation & Optimization _(Current)_
 
-- CSV/JSON/HTML export of crawl summaries, grouped findings, and broken-link inventories.
-- Optional opt-in sitemap/canonical discovery and richer third-party integration profiling.
+- Separate `proxy_error` and ambiguous transport limitations from safety-policy blocks (`guard-proxy.ts` explicit `504`/`502` & `X-SiteLens-Proxy-Limit` header; `browser-guard.ts` `onTransportFailure`).
+- Strict resource-type JS dependency correlation (`isPlausibleScriptResource`), eliminating CSS-to-`ReferenceError` misattribution.
+- Scan-wide `BudgetExhaustionTracker` consolidating `request_limit`, `byte_limit`, `time_limit`, `screenshot_limit`, `url_inventory_limit`, `queue_size_limit`, and `link_check_limit` into single `resource_limit` findings.
+- Refined soft-404 heuristic (eliminating `"HEAD 404 Fallback OK"` false positives), specific diagnostic templates, safe crawl optimizations, and 7-group `npm run benchmark` validation + repeatability suite.
 
-## Phase 3 — SQLite Persistence, Projects & Expanded Check Modules
+## Phase 3 — SQLite Persistence, Projects & Expanded Check Modules _(Next)_
 
 - Swap `JsonRunRepository` for SQLite behind `RunRepository` (preserving zero-cost local execution).
 - Saved Projects and reusable scan configurations.

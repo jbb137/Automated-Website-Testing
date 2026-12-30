@@ -134,3 +134,35 @@ export function isChallengeWidgetMessageOrUrl(
 ): boolean {
   return CHALLENGE_WIDGET_PATTERN.test(`${text} ${url ?? ''}`);
 }
+
+const DEFINITE_SCRIPT_EXTENSION_PATTERN = /\.(?:m?js|cjs)$/i;
+const NON_SCRIPT_EXTENSION_PATTERN =
+  /\.(?:css|scss|sass|less|png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff|woff2?|ttf|otf|eot|mp4|webm|mov|mp3|wav|ogg|pdf|zip|xml|json|txt|csv)$/i;
+
+/**
+ * Determines whether a failed or blocked resource can plausibly be a JavaScript dependency
+ * responsible for a runtime exception. Explicitly rejects CSS stylesheets, images, fonts,
+ * analytics beacons, and other non-script resource types.
+ */
+export function isPlausibleScriptResource(
+  rawUrl: string | null | undefined,
+  resourceType?: string | null,
+): boolean {
+  if (resourceType) {
+    const normalizedType = resourceType.trim().toLowerCase();
+    if (normalizedType === 'script') return true;
+    // Any known non-script browser resource type can never explain an undefined JS identifier.
+    if (normalizedType.length > 0 && normalizedType !== 'unknown') return false;
+  }
+  if (!rawUrl) return false;
+  const pathOnly = (rawUrl.split('?')[0] ?? '').split('#')[0] ?? '';
+  if (NON_SCRIPT_EXTENSION_PATTERN.test(pathOnly)) return false;
+  return DEFINITE_SCRIPT_EXTENSION_PATTERN.test(pathOnly);
+}
+
+const PROXY_TRANSPORT_ERROR_PATTERN =
+  /proxy\s+connection\s+ended|err_proxy_connection_failed|err_tunnel_connection_failed|before\s+receiving\s+connect\s+response|proxy\s+connect\s+failed/i;
+
+export function isProxyTransportErrorMessage(message: string): boolean {
+  return PROXY_TRANSPORT_ERROR_PATTERN.test(message);
+}

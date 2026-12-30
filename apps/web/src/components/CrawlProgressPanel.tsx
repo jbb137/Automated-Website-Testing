@@ -42,7 +42,12 @@ export function CrawlProgressPanel({ progress, limits, currentStep }: CrawlProgr
           }
         />
         <Metric label="Inspected" value={String(progress.pagesInspected)} />
-        <Metric label="Pending Queue" value={String(progress.pagesPending)} />
+        <Metric
+          label={progress.pagesUnattempted > 0 ? 'Unattempted' : 'Pending Queue'}
+          value={String(
+            progress.pagesUnattempted > 0 ? progress.pagesUnattempted : progress.pagesPending,
+          )}
+        />
         <Metric
           label="Failed / Skipped"
           value={`${progress.pagesFailed} / ${progress.pagesSkipped}`}

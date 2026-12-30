@@ -23,6 +23,7 @@ import {
   extractUndefinedIdentifier,
   isChallengeWidgetMessageOrUrl,
   isDifferentOriginFromPage,
+  isPlausibleScriptResource,
   isStorageOrPermissionMessage,
 } from './diagnostics/rules.js';
 import { assessFindingSeverity } from './diagnostics/severity-rules.js';
@@ -38,6 +39,8 @@ export interface PolicyBlockRecord {
   timestampMs: number;
   isTopLevel: boolean;
   method?: string;
+  resourceType?: string;
+  isPolicyBlock?: boolean;
 }
 
 export interface CorrelateRunInput {
@@ -114,11 +117,22 @@ function isBlockedPostOrFetchEvent(event: PolicyBlockRecord): boolean {
 }
 
 function isScriptFailureFinding(finding: Finding): boolean {
-  const resourceType = String(finding.evidence.resourceType ?? '').toLowerCase();
-  const urlPath = (finding.sourceResource ?? finding.affectedUrl).split('?')[0] ?? '';
-  const looksLikeScript = resourceType === 'script' || /\.m?js$/i.test(urlPath);
-  if (!looksLikeScript) return false;
+  const resourceType =
+    typeof finding.evidence.resourceType === 'string' ? finding.evidence.resourceType : undefined;
+  const sourceCandidate = finding.sourceResource ?? finding.affectedUrl;
+  if (!isPlausibleScriptResource(sourceCandidate, resourceType)) return false;
   return finding.category === 'http_error' || finding.category === 'network_failure';
+}
+
+function isTopLevelTransportLimitation(finding: Finding): boolean {
+  if (finding.category === 'proxy_error') {
+    return finding.evidence.isTopLevel === true || finding.evidence.isPolicyBlock === false;
+  }
+  return (
+    finding.category === 'navigation' &&
+    finding.classification === 'scan_limitation' &&
+    finding.evidence.isPolicyBlock === false
+  );
 }
 
 function findMatchingTopLevelBlock(
@@ -206,14 +220,27 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
     });
   }
 
-  // First pass: assign baseline classification to primary policy/restriction/evidence/soft-404 findings.
+  // First pass: assign baseline classification to primary policy/proxy/budget/restriction/evidence/soft-404 findings.
   const primaryTopLevelBlockFindings: Finding[] = [];
+  const primaryTransportLimitations: Finding[] = [];
   for (const finding of workingFindings) {
     if (isTopLevelBlockFinding(finding)) {
       finding.classification = 'scan_limitation';
       finding.confidence = 'directly_observed';
       finding.isConfirmedSiteDefect = false;
       primaryTopLevelBlockFindings.push(finding);
+    } else if (isTopLevelTransportLimitation(finding)) {
+      finding.classification = 'scan_limitation';
+      if (finding.confidence === 'legacy_unknown') {
+        finding.confidence =
+          finding.category === 'proxy_error' ? 'directly_observed' : 'requires_manual_verification';
+      }
+      finding.isConfirmedSiteDefect = false;
+      primaryTransportLimitations.push(finding);
+    } else if (finding.category === 'resource_limit') {
+      finding.classification = 'scan_limitation';
+      finding.confidence = 'directly_observed';
+      finding.isConfirmedSiteDefect = false;
     } else if (
       finding.category === 'access_restricted' ||
       finding.category === 'rate_limited' ||
@@ -242,24 +269,94 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
   const correlatedScriptIds = new Set<string>();
   let anyBlockedRequestCausedError = false;
 
-  // Gather candidate script failures (policy-blocked vs genuine missing/failed HTTP) for dependency correlation.
+  // Deduplicate secondary document network_failure / page-load findings caused by the SAME
+  // proxy or ambiguous top-level transport failure (preserve all raw events in relatedEvents[]).
+  for (const primary of primaryTransportLimitations) {
+    const primaryUrl = redactSensitiveUrl(primary.affectedUrl);
+    const primarySource =
+      typeof primary.evidence.sourceUrl === 'string'
+        ? redactSensitiveUrl(primary.evidence.sourceUrl)
+        : primaryUrl;
+
+    for (const candidate of workingFindings) {
+      if (candidate.id === primary.id || absorbedIds.has(candidate.id)) continue;
+      if (candidate.classification === 'scan_limitation' && candidate.module === 'policy-guard') {
+        continue;
+      }
+      const candidateUrl = redactSensitiveUrl(candidate.affectedUrl);
+      const sameUrl = candidateUrl === primaryUrl || candidateUrl === primarySource;
+      if (!sameUrl) continue;
+
+      const isDocumentNetworkFail =
+        candidate.category === 'network_failure' &&
+        String(candidate.evidence.resourceType ?? '').toLowerCase() === 'document';
+      const isSecondaryNavFail =
+        (candidate.category === 'navigation' || candidate.category === 'proxy_error') &&
+        candidate.module === 'page-load' &&
+        candidate.evidence.isPolicyBlock !== false;
+
+      if (isDocumentNetworkFail || isSecondaryNavFail) {
+        primary.relatedEvents.push(toRelatedEvent(candidate));
+        primary.groupingReason =
+          primary.groupingReason ??
+          (primary.category === 'proxy_error'
+            ? 'Grouped document transport failure and page-load error under the single local proxy connection failure so one scanner-side error is not counted as multiple website defects.'
+            : 'Grouped secondary document failure and page-load error under the single ambiguous navigation transport limitation.');
+        absorbedIds.add(candidate.id);
+      }
+    }
+  }
+
+  // Deduplicate matching same-URL document transport failure when page-load already recorded
+  // the exact primary navigation failure (redirect_loop, dns_failure, tls_error, timeout).
+  for (const navFinding of workingFindings) {
+    if (absorbedIds.has(navFinding.id)) continue;
+    if (navFinding.module !== 'page-load' || navFinding.category !== 'navigation') continue;
+    const navKind = String(navFinding.evidence.errorKind ?? '');
+    if (!['redirect_loop', 'dns_failure', 'tls_error', 'timeout'].includes(navKind)) continue;
+    const navUrl = redactSensitiveUrl(navFinding.affectedUrl);
+    for (const candidate of workingFindings) {
+      if (candidate.id === navFinding.id || absorbedIds.has(candidate.id)) continue;
+      if (
+        candidate.category === 'network_failure' &&
+        String(candidate.evidence.resourceType ?? '').toLowerCase() === 'document' &&
+        String(candidate.evidence.errorKind ?? '') === navKind &&
+        (redactSensitiveUrl(candidate.affectedUrl) === navUrl ||
+          (candidate.pageUrl !== null &&
+            redactSensitiveUrl(candidate.pageUrl) ===
+              redactSensitiveUrl(navFinding.pageUrl ?? navUrl)))
+      ) {
+        navFinding.relatedEvents.push(toRelatedEvent(candidate));
+        navFinding.groupingReason =
+          navFinding.groupingReason ??
+          'Grouped the matching document transport event under the primary navigation failure to avoid double-counting a single failed load.';
+        absorbedIds.add(candidate.id);
+      }
+    }
+  }
+
+  // Gather candidate script failures STRICTLY by resource type / script extension.
+  // Never match CSS stylesheets, images, fonts, or non-script assets simply because a budget cap triggered!
   const scriptHttpFailures = workingFindings.filter(
     (f) => isScriptFailureFinding(f) && f.category === 'http_error',
   );
-  const blockedScriptEvents = input.policyEvents.filter((ev) => {
-    const targetPath = ev.affectedUrl.split('?')[0] ?? '';
-    return (
-      /\.m?js$/i.test(targetPath) ||
-      ev.reasonCode === 'REQUEST_LIMIT_EXCEEDED' ||
-      ev.reasonCode === 'TRANSFER_LIMIT_EXCEEDED'
-    );
-  });
-  const blockedScriptFindings = workingFindings.filter(
-    (f) =>
-      f.category === 'network_failure' &&
-      String(f.evidence.errorKind ?? '') === 'policy_blocked' &&
-      String(f.evidence.resourceType ?? '').toLowerCase() === 'script',
+  const blockedScriptEvents = input.policyEvents.filter((ev) =>
+    isPlausibleScriptResource(ev.affectedUrl, ev.resourceType),
   );
+  const blockedScriptFindings = workingFindings.filter((f) => {
+    if (f.category !== 'network_failure') return false;
+    if (String(f.evidence.errorKind ?? '') !== 'policy_blocked') return false;
+    const rt = typeof f.evidence.resourceType === 'string' ? f.evidence.resourceType : undefined;
+    return isPlausibleScriptResource(f.sourceResource ?? f.affectedUrl, rt);
+  });
+  const budgetExhaustedEvents = input.policyEvents.filter(
+    (ev) =>
+      ev.reasonCode === 'REQUEST_LIMIT_EXCEEDED' || ev.reasonCode === 'TRANSFER_LIMIT_EXCEEDED',
+  );
+  const earliestBudgetExhaustedMs =
+    budgetExhaustedEvents.length > 0
+      ? Math.min(...budgetExhaustedEvents.map((ev) => ev.timestampMs))
+      : null;
 
   // Second pass: correlate secondary browser symptoms and classify remaining findings conservatively.
   for (const finding of workingFindings) {
@@ -271,11 +368,38 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
     const findingTsMs = Date.parse(finding.timestamp);
     const combinedText = `${finding.title} ${finding.description}`;
 
-    // 1. Correlate ERR_BLOCKED_BY_CLIENT network/navigation errors directly with the policy block that caused them.
+    // 1. Correlate ERR_BLOCKED_BY_CLIENT network/navigation errors directly with the policy block
+    //    or scan-wide resource_limit exhaustion that caused them.
     if (
       (finding.category === 'network_failure' || finding.category === 'navigation') &&
       errorKind === 'policy_blocked'
     ) {
+      const candidateRedacted = redactSensitiveUrl(finding.affectedUrl);
+      const matchingBudgetEvent = budgetExhaustedEvents.find(
+        (ev) =>
+          redactSensitiveUrl(ev.affectedUrl) === candidateRedacted ||
+          redactSensitiveUrl(ev.sourceUrl) === candidateRedacted,
+      );
+      if (matchingBudgetEvent) {
+        const budgetKind =
+          matchingBudgetEvent.reasonCode === 'TRANSFER_LIMIT_EXCEEDED'
+            ? 'byte_limit'
+            : 'request_limit';
+        const matchingBudgetFinding = workingFindings.find(
+          (f) => f.category === 'resource_limit' && String(f.evidence.kind ?? '') === budgetKind,
+        );
+        if (matchingBudgetFinding) {
+          if (matchingBudgetFinding.relatedEvents.length < 15) {
+            matchingBudgetFinding.relatedEvents.push(toRelatedEvent(finding));
+          }
+          matchingBudgetFinding.groupingReason =
+            matchingBudgetFinding.groupingReason ??
+            'Blocked network and navigation attempts caused by resource-budget exhaustion are grouped under this single limitation.';
+          absorbedIds.add(finding.id);
+          continue;
+        }
+      }
+
       const matched =
         findMatchingTopLevelBlock(
           finding.affectedUrl,
@@ -473,10 +597,33 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
           finding.relatedEvents.push(toRelatedEvent(priorMissingScript));
           continue;
         }
+
+        // If the crawl budget exhausted before this exception WITHOUT a specific script identified,
+        // note inspection conditions cautiously — NEVER claim an unrelated CSS/image caused the error.
+        if (
+          (input.requestLimitReached || input.byteLimitReached) &&
+          earliestBudgetExhaustedMs !== null &&
+          earliestBudgetExhaustedMs <= findingTsMs + 250
+        ) {
+          finding.classification = 'potential_issue';
+          finding.confidence = 'suspected_relationship';
+          finding.isConfirmedSiteDefect = false;
+          finding.groupingReason =
+            'Inspection conditions (request or transfer budget exhausted) may have prevented scripts from loading; no specific resource is claimed as the cause. Re-scan with a higher budget or narrower scope to verify.';
+          continue;
+        }
       }
     }
 
-    // 6. Genuine website defect (HTTP 404/5xx, unrelated JS exception, unrelated console error, DNS/TLS/timeout nav failure).
+    // 6. Standalone proxy error emitted solely by page-load (e.g. direct error without browser-guard callback).
+    if (finding.category === 'proxy_error') {
+      finding.classification = 'scan_limitation';
+      finding.confidence = 'directly_observed';
+      finding.isConfirmedSiteDefect = false;
+      continue;
+    }
+
+    // 7. Genuine website defect (HTTP 404/5xx, unrelated JS exception, unrelated console error, DNS/TLS/timeout nav failure).
     finding.classification = 'detected_issue';
     finding.confidence = 'directly_observed';
     finding.isConfirmedSiteDefect = true;
@@ -602,9 +749,16 @@ export function correlateAndClassifyRun(input: CorrelateRunInput): CorrelateRunO
       ? 'Suspected anti-bot challenge or interstitial prevented inspecting the intended page.'
       : 'Access restriction (HTTP 401/403) or rate limiting (HTTP 429) prevented inspecting the intended page.';
   } else if (!input.navigationSucceeded) {
+    const hasProxyFailure =
+      primaryTransportLimitations.some((f) => f.category === 'proxy_error') ||
+      finalFindings.some((f) => f.category === 'proxy_error');
+    const hasAmbiguousTransport = primaryTransportLimitations.length > 0;
     inspectionCoverage = 'unusable';
-    coverageSummary =
-      'Navigation to the requested page did not complete successfully; the page could not be meaningfully inspected.';
+    coverageSummary = hasProxyFailure
+      ? 'Local guard proxy or transport connection failed before completing navigation; this is a scanner-side limitation, not a confirmed website defect.'
+      : hasAmbiguousTransport
+        ? 'Navigation ended due to an ambiguous transport failure before receiving an HTTP response; the page could not be meaningfully inspected.'
+        : 'Navigation to the requested page did not complete successfully; the page could not be meaningfully inspected.';
   } else if (hasResourceLimit || anyBlockedRequestCausedError || blankWithSignals) {
     inspectionCoverage = 'partial';
     coverageSummary = hasResourceLimit

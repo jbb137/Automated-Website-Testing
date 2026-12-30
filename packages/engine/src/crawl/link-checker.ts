@@ -59,6 +59,9 @@ export interface CheckLinksResult {
   outOfScopeLinks: LinkCheckGroup[];
   summary: LinkCheckSummary;
   rateLimited: boolean;
+  linkCheckLimitReached: boolean;
+  skippedDueToBudgetCount: number;
+  skippedDueToLinkCapCount: number;
 }
 
 const HEAD_RETRY_WITH_GET_STATUSES = new Set([400, 403, 404, 405, 410, 500, 501, 502, 503]);
@@ -158,6 +161,9 @@ export async function runBrokenLinkChecks(options: CheckLinksOptions): Promise<C
   const groups: LinkCheckGroup[] = [];
   const extraSkipped: LinkCheckGroup[] = [...options.skippedLinks];
   let rateLimited = false;
+  let linkCheckLimitReached = false;
+  let skippedDueToBudgetCount = 0;
+  let skippedDueToLinkCapCount = 0;
   let checkedCount = 0;
   let reusedCount = 0;
   let brokenUniqueCount = 0;
@@ -210,6 +216,8 @@ export async function runBrokenLinkChecks(options: CheckLinksOptions): Promise<C
 
     // 2. Enforce max unique link-check limit, crawl rate-limit stop, abort, and shared request budget.
     if (checkedCount - reusedCount >= options.maxUniqueLinkChecks) {
+      linkCheckLimitReached = true;
+      skippedDueToLinkCapCount += 1;
       extraSkipped.push({
         destinationUrl: redactedDest,
         status: 'skipped',
@@ -228,6 +236,9 @@ export async function runBrokenLinkChecks(options: CheckLinksOptions): Promise<C
     }
 
     if (rateLimited || options.abortSignal?.aborted || options.budget.hasAnyLimitReached()) {
+      if (!rateLimited && !options.abortSignal?.aborted && options.budget.hasAnyLimitReached()) {
+        skippedDueToBudgetCount += 1;
+      }
       groups.push({
         destinationUrl: redactedDest,
         status: 'inconclusive',
@@ -378,5 +389,8 @@ export async function runBrokenLinkChecks(options: CheckLinksOptions): Promise<C
     outOfScopeLinks: options.outOfScopeLinks,
     summary,
     rateLimited,
+    linkCheckLimitReached,
+    skippedDueToBudgetCount,
+    skippedDueToLinkCapCount,
   };
 }

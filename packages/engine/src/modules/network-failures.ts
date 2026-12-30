@@ -73,6 +73,10 @@ export function createNetworkFailuresModule(): CheckModule {
         }
 
         if (status === 429) {
+          if (context.isInternalProxyLimitHeader(response.headers()['x-sitelens-proxy-limit'])) {
+            // Verified per-run guard-proxy limit token — already aggregated as resource_limit.
+            return;
+          }
           context.addFinding({
             module: 'network-failures',
             category: 'rate_limited',
@@ -132,7 +136,9 @@ export function createNetworkFailuresModule(): CheckModule {
         }
 
         context.markNetworkErrorUrl(url);
-        const pageUrl = page.url() || context.requestedUrl;
+        const rawPageUrl = page.url();
+        const pageUrl =
+          !rawPageUrl || rawPageUrl === 'about:blank' ? context.requestedUrl : rawPageUrl;
         const source = deriveSourceContext({
           explicitSourceUrl: request.url(),
           frameUrl: request.frame()?.url(),

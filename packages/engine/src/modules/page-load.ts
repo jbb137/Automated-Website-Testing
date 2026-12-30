@@ -2,6 +2,7 @@ import type { Page, Response } from 'playwright';
 import { redactSensitiveUrl, type PageLoadSummary } from '@sitelens/shared';
 import type { RunContext } from '../context.js';
 import type { BrowserGuardState } from '../security/browser-guard.js';
+import { isProxyTransportErrorMessage } from '../diagnostics/rules.js';
 import { severityForMainDocumentStatus } from '../severity.js';
 
 export interface PageLoadOutcome {
@@ -9,6 +10,7 @@ export interface PageLoadOutcome {
 }
 
 export function classifyNavigationErrorKind(message: string, errorName: string): string {
+  if (isProxyTransportErrorMessage(message)) return 'proxy_error';
   const upper = `${errorName} ${message}`.toUpperCase();
   if (upper.includes('TIMEOUT')) return 'timeout';
   if (upper.includes('ERR_NAME_NOT_RESOLVED') || upper.includes('ENOTFOUND')) return 'dns_failure';
@@ -68,25 +70,29 @@ export async function runPageLoadCheck(
       tls_error: `TLS certificate verification failed for ${redactedTarget}. SiteLens QA does not bypass invalid certificates.`,
       redirect_loop: `Navigation to ${redactedTarget} entered a redirect loop and was stopped.`,
       policy_blocked: `Navigation to ${redactedTarget} was blocked by SiteLens QA's safety policy.`,
+      proxy_error: `Local guard proxy or transport connection ended before completing navigation to ${redactedTarget}. This is not confirmed as a website defect.`,
       connection_failure: `Browser navigation to ${redactedTarget} did not complete successfully.`,
     };
 
     context.addFinding({
       module: 'page-load',
-      category: 'navigation',
-      severity: errorKind === 'policy_blocked' ? 'medium' : 'critical',
+      category: errorKind === 'proxy_error' ? 'proxy_error' : 'navigation',
+      severity:
+        errorKind === 'policy_blocked' || errorKind === 'proxy_error' ? 'medium' : 'critical',
       title:
-        errorKind === 'tls_error'
-          ? 'TLS certificate verification failed'
-          : errorKind === 'dns_failure'
-            ? 'Domain DNS resolution failed'
-            : errorKind === 'timeout'
-              ? 'Page navigation timed out'
-              : errorKind === 'redirect_loop'
-                ? 'Redirect loop detected'
-                : errorKind === 'policy_blocked'
-                  ? 'Navigation aborted by safety policy'
-                  : 'Page failed to load',
+        errorKind === 'proxy_error'
+          ? 'Proxy or transport connection failed'
+          : errorKind === 'tls_error'
+            ? 'TLS certificate verification failed'
+            : errorKind === 'dns_failure'
+              ? 'Domain DNS resolution failed'
+              : errorKind === 'timeout'
+                ? 'Page navigation timed out'
+                : errorKind === 'redirect_loop'
+                  ? 'Redirect loop detected'
+                  : errorKind === 'policy_blocked'
+                    ? 'Navigation aborted by safety policy'
+                    : 'Page failed to load',
       description: descriptionMap[errorKind] ?? descriptionMap.connection_failure!,
       affectedUrl: redactedTarget,
       evidence: {
@@ -196,6 +202,22 @@ export async function runPageLoadCheck(
       },
     });
   } else if (httpStatus === 429) {
+    const proxyLimitHeader = mainResponse?.headers()['x-sitelens-proxy-limit'];
+    if (context.isInternalProxyLimitHeader(proxyLimitHeader)) {
+      context.markNetworkErrorUrl(finalUrl);
+      return {
+        summary: {
+          requestedUrl: redactedTarget,
+          finalUrl,
+          navigationSucceeded: false,
+          httpStatus: null,
+          pageTitle: null,
+          loadDurationMs,
+          observationDurationMs: 0,
+          redirectCount: context.redirectChain.length,
+        },
+      };
+    }
     context.markNetworkErrorUrl(finalUrl);
     context.markRestrictedOrRateLimited();
     context.addLimitation({

@@ -61,6 +61,7 @@ export {
   buildHardenedChromiumArgs,
   type BrowserGuardOptions,
   type BrowserGuardState,
+  type TransportFailureEvent,
 } from './security/browser-guard.js';
 export { crawlWebsite, type CrawlWebsiteInput, type CrawlWebsiteResult } from './crawl/crawler.js';
 export {
@@ -87,8 +88,15 @@ export {
   type Soft404Signals,
 } from './diagnostics/soft-404.js';
 export {
+  BudgetExhaustionTracker,
+  budgetExhaustionKindFromReasonCode,
+  budgetExhaustionTitle,
+} from './diagnostics/budget-summary.js';
+export {
   deriveSourceContext,
   extractStackScriptUrl,
   extractUndefinedIdentifier,
+  isPlausibleScriptResource,
+  isProxyTransportErrorMessage,
   isStorageOrPermissionMessage,
 } from './diagnostics/rules.js';

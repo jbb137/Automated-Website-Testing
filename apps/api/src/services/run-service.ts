@@ -566,6 +566,8 @@ export class RunService {
     };
     let finished = false;
     let lastProgressWriteMs = 0;
+    let lastPersistedAttempted = -1;
+    let lastPersistedLinks = -1;
 
     try {
       await this.repository.updateRun(latestRun);
@@ -593,8 +595,13 @@ export class RunService {
               : {}),
           };
           const now = Date.now();
-          if (now - lastProgressWriteMs >= 250) {
+          const meaningfulChange =
+            progress.pagesAttempted !== lastPersistedAttempted ||
+            progress.linksChecked !== lastPersistedLinks;
+          if (meaningfulChange || now - lastProgressWriteMs >= 500) {
             lastProgressWriteMs = now;
+            lastPersistedAttempted = progress.pagesAttempted;
+            lastPersistedLinks = progress.linksChecked;
             void this.repository.updateRun(latestRun).catch((err: unknown) => {
               console.warn('[api] Failed to persist crawl progress:', err);
             });
