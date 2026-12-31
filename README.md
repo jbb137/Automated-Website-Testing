@@ -2,12 +2,13 @@
 
 **SiteLens QA** is a local-first, modular automated website and web application testing platform built with TypeScript, React, Express, and Playwright. It is designed to inspect websites deterministically, capture reproducible evidence (findings + screenshots), and evolve over time into a commercial QA service tool or standalone SaaS platform.
 
-> **Current Stage:** Phase 2D (Engine Reliability, Diagnostic Accuracy, Validation & Optimization)  
-> **Three Distinct Modes:**
+> **Current Stage:** Phase 3A (Automated Accessibility Testing)  
+> **Three Scan Modes + Accessibility Module:**
 >
-> - **Demonstration Mode (`Demo Fixtures`):** Permanent controlled single-page fixtures (`/healthy` and `/faulty` on `127.0.0.1:4174`).
+> - **Demonstration Mode (`Demo Fixtures`):** Permanent controlled single-page fixtures (`/healthy`, `/faulty`, and Accessibility Fixtures A/B/D/E on `127.0.0.1:4174`).
 > - **Single-Page Website Scan (`Website URL`):** Observational, single-page scanning of authorized public `http://` and `https://` websites protected by a per-run authenticated guard proxy (see [docs/NETWORK_SAFETY.md](./docs/NETWORK_SAFETY.md)).
-> - **Website-Wide Scan (`Site Crawl`):** Bounded sequential breadth-first multi-page crawling with `HEAD → GET` broken-link detection, shared crawl-wide budgets, live progress, cancellation, and startup crash recovery (plus an isolated local `/multipage/*` fixture for deterministic testing).
+> - **Website-Wide Scan (`Site Crawl`):** Bounded sequential breadth-first multi-page crawling with `HEAD → GET` broken-link detection, shared crawl-wide budgets, live progress, cancellation, and startup crash recovery (plus isolated local `/multipage/*` and `/a11y/multipage/` Fixture C).
+> - **Automated Accessibility (`Accessibility`, opt-in):** Locally bundled `axe-core@4.14.1` (`MPL-2.0`, zero CDN, zero popups) checking WCAG 2.0/2.1/2.2 A/AA automated rules + optional best practices, non-invasive element crop screenshots, cross-page rule grouping, and a manual review checklist. Automated checks never certify full WCAG compliance.
 
 ## Prerequisites
 
@@ -56,6 +57,7 @@
 | `npm run test`               | Run Vitest unit and integration tests (includes real Chromium engine & API tests)      |
 | `npm run test:e2e`           | Run Playwright end-to-end test against the full running dashboard                      |
 | `npm run benchmark`          | Run 7-group controlled diagnostic validation benchmark and 3-run repeatability checks  |
+| `npm run benchmark:a11y`     | Run 19-case controlled accessibility benchmark and disabled-vs-enabled overhead checks |
 | `npm run check`              | Run `typecheck`, `lint`, `format:check`, `test`, and `build` in sequence               |
 | `npm run playwright:install` | Install Playwright's Chromium binary locally                                           |
 | `npm run hooks:install`      | Enable the local `.githooks/post-commit` auto-push backup hook                         |
@@ -99,4 +101,4 @@ This repository includes `.githooks/post-commit`, which automatically pushes eac
 
 - Only test websites you own or have explicit permission to inspect.
 - Website URL and Site Crawl modes require explicit authorization confirmation, enforce an outbound guard proxy blocking loopback/private/link-local/reserved IPv4 & IPv6 targets, restrict methods to `GET`/`HEAD`/`OPTIONS`, and verify TLS certificates strictly.
-- No credentials, API keys, external deployments, or paid services are used in Phase 0–2B.
+- No credentials, API keys, external deployments, or paid services are used in Phase 0–3A (`$0.00` spent; `axe-core@4.14.1` is `MPL-2.0`).

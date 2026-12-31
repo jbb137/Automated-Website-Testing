@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import type {
-  CrawlConfig,
-  DemoTarget,
-  DemoTargetId,
-  HealthResponse,
-  RunRecord,
-  RunSummary,
+import {
+  defaultAccessibilityConfig,
+  type AccessibilityConfig,
+  type CrawlConfig,
+  type DemoTarget,
+  type DemoTargetId,
+  type HealthResponse,
+  type MultiPageFixtureId,
+  type RunRecord,
+  type RunSummary,
 } from '@sitelens/shared';
 import type { CrawlSourceMode, ScanMode } from './components/ScanLauncher.js';
 import { Sidebar, type ActiveRoute } from './components/Sidebar.js';
@@ -21,6 +24,7 @@ import {
   fetchRuns,
   fetchTargets,
 } from './lib/api.js';
+import { AccessibilityPage } from './pages/AccessibilityPage.js';
 import { RunHistory } from './pages/RunHistory.js';
 import { ScanWorkspace } from './pages/ScanWorkspace.js';
 
@@ -60,7 +64,11 @@ export function App() {
   const [authorizationChecked, setAuthorizationChecked] = useState(false);
 
   const [crawlSourceMode, setCrawlSourceMode] = useState<CrawlSourceMode>('fixture');
+  const [crawlFixtureId, setCrawlFixtureId] = useState<MultiPageFixtureId>('multipage-demo');
   const [crawlConfig, setCrawlConfig] = useState<CrawlConfig>(DEFAULT_CRAWL_CONFIG);
+  const [accessibilityConfig, setAccessibilityConfig] = useState<AccessibilityConfig>(() =>
+    defaultAccessibilityConfig({ enabled: false, profile: 'wcag22aa' }),
+  );
 
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -198,15 +206,16 @@ export function App() {
     setIsSubmitting(true);
     try {
       let created: RunRecord;
+      const a11yOpt = accessibilityConfig.enabled ? accessibilityConfig : undefined;
       if (scanMode === 'demo') {
-        created = await createDemoRun(selectedTargetId);
+        created = await createDemoRun(selectedTargetId, a11yOpt);
       } else if (scanMode === 'url') {
-        created = await createExternalUrlRun(externalUrl.trim(), true);
+        created = await createExternalUrlRun(externalUrl.trim(), true, a11yOpt);
         setAuthorizationChecked(false);
       } else if (crawlSourceMode === 'fixture') {
-        created = await createCrawlFixtureRun('multipage-demo', crawlConfig);
+        created = await createCrawlFixtureRun(crawlFixtureId, crawlConfig, a11yOpt);
       } else {
-        created = await createCrawlExternalRun(externalUrl.trim(), true, crawlConfig);
+        created = await createCrawlExternalRun(externalUrl.trim(), true, crawlConfig, a11yOpt);
         setAuthorizationChecked(false);
       }
       setActiveRun(created);
@@ -218,6 +227,53 @@ export function App() {
         setConflictRunId(details?.activeRunId ?? null);
       }
       setActionError(error instanceof Error ? error.message : 'Failed to start scan.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleLaunchA11yDemoFixture = async (targetId: DemoTargetId) => {
+    setActionError(null);
+    setConflictRunId(null);
+    setIsCancelling(false);
+    setIsSubmitting(true);
+    try {
+      const enabledConfig: AccessibilityConfig = { ...accessibilityConfig, enabled: true };
+      setAccessibilityConfig(enabledConfig);
+      setScanMode('demo');
+      setSelectedTargetId(targetId);
+      const created = await createDemoRun(targetId, enabledConfig);
+      setActiveRun(created);
+      setActiveRoute('accessibility');
+      void refreshHistory();
+    } catch (error: unknown) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to start accessibility fixture scan.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleLaunchA11yCrawlFixture = async (fixtureId: MultiPageFixtureId) => {
+    setActionError(null);
+    setConflictRunId(null);
+    setIsCancelling(false);
+    setIsSubmitting(true);
+    try {
+      const enabledConfig: AccessibilityConfig = { ...accessibilityConfig, enabled: true };
+      setAccessibilityConfig(enabledConfig);
+      setScanMode('crawl');
+      setCrawlSourceMode('fixture');
+      setCrawlFixtureId(fixtureId);
+      const created = await createCrawlFixtureRun(fixtureId, crawlConfig, enabledConfig);
+      setActiveRun(created);
+      setActiveRoute('accessibility');
+      void refreshHistory();
+    } catch (error: unknown) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to start accessibility crawl fixture.',
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -236,7 +292,7 @@ export function App() {
     }
   };
 
-  const handleOpenRunById = async (runId: string) => {
+  const handleOpenRunById = async (runId: string, stayOnCurrentRoute = false) => {
     setActionError(null);
     setConflictRunId(null);
     setIsCancelling(false);
@@ -246,6 +302,9 @@ export function App() {
       if (loaded.scanKind === 'site_crawl') {
         setScanMode('crawl');
         setCrawlSourceMode(loaded.isControlledFixture ? 'fixture' : 'url');
+        if (loaded.crawlFixtureId) {
+          setCrawlFixtureId(loaded.crawlFixtureId);
+        }
         if (!loaded.isControlledFixture) {
           setExternalUrl(loaded.targetUrl);
         }
@@ -263,7 +322,9 @@ export function App() {
           setSelectedTargetId(loaded.targetId);
         }
       }
-      setActiveRoute('scan');
+      if (!stayOnCurrentRoute) {
+        setActiveRoute('scan');
+      }
     } catch (error: unknown) {
       setActionError(error instanceof Error ? error.message : 'Failed to load selected run.');
     }
@@ -324,8 +385,12 @@ export function App() {
               onAuthorizationCheckedChange={setAuthorizationChecked}
               crawlSourceMode={crawlSourceMode}
               onCrawlSourceModeChange={setCrawlSourceMode}
+              crawlFixtureId={crawlFixtureId}
+              onCrawlFixtureIdChange={setCrawlFixtureId}
               crawlConfig={crawlConfig}
               onCrawlConfigChange={setCrawlConfig}
+              accessibilityConfig={accessibilityConfig}
+              onAccessibilityConfigChange={setAccessibilityConfig}
               externalScanEnabled={health?.externalScanEnabled ?? false}
               siteCrawlEnabled={health?.siteCrawlEnabled ?? false}
               externalScanLimits={health?.externalScanLimits ?? null}
@@ -349,6 +414,32 @@ export function App() {
                 void handleOpenRunById(id);
               }}
               loadingTargets={loadingTargets}
+            />
+          ) : activeRoute === 'accessibility' ? (
+            <AccessibilityPage
+              targets={targets}
+              runs={runs}
+              activeRun={activeRun}
+              accessibilityConfig={accessibilityConfig}
+              onAccessibilityConfigChange={setAccessibilityConfig}
+              onLaunchDemoFixture={(id) => {
+                void handleLaunchA11yDemoFixture(id);
+              }}
+              onLaunchCrawlFixture={(id) => {
+                void handleLaunchA11yCrawlFixture(id);
+              }}
+              onOpenRunById={(id) => {
+                void handleOpenRunById(id, true);
+              }}
+              onCancelScan={() => {
+                void handleCancelScan();
+              }}
+              onGoToNewScan={() => setActiveRoute('scan')}
+              isScanning={isScanning}
+              isSubmitting={isSubmitting}
+              isCancelling={isCancelling}
+              apiOnline={apiOnline}
+              demoSiteAvailable={health?.demoSiteAvailable ?? false}
             />
           ) : (
             <RunHistory

@@ -84,8 +84,38 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                                 : 'Single-Page'}
                           </span>
                           {counts === null && (
-                            <span className="inline-flex whitespace-nowrap rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-300">
+                            <span className="inline-flex whitespace-nowrap rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-slate-300">
                               Legacy
+                            </span>
+                          )}
+                          {run.accessibilitySummary &&
+                          run.accessibilitySummary.status !== 'not_run' ? (
+                            <span
+                              title={`axe-core ${run.accessibilitySummary.engineVersion}: ${run.accessibilitySummary.coverageLabel}`}
+                              className={`inline-flex whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
+                                run.accessibilitySummary.uniqueViolationRuleGroups > 0
+                                  ? 'bg-rose-50 text-rose-800 ring-rose-200'
+                                  : run.accessibilitySummary.status === 'failed' ||
+                                      run.accessibilitySummary.status === 'cancelled'
+                                    ? 'bg-amber-50 text-amber-800 ring-amber-200'
+                                    : 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                              }`}
+                            >
+                              A11y:{' '}
+                              {run.accessibilitySummary.status === 'failed'
+                                ? 'Unavailable'
+                                : run.accessibilitySummary.status === 'cancelled'
+                                  ? 'Cancelled'
+                                  : run.accessibilitySummary.status === 'skipped'
+                                    ? 'Skipped'
+                                    : `${run.accessibilitySummary.uniqueViolationRuleGroups} rule${run.accessibilitySummary.uniqueViolationRuleGroups === 1 ? '' : 's'}`}
+                            </span>
+                          ) : (
+                            <span
+                              title="Accessibility testing was not performed on this run"
+                              className="inline-flex whitespace-nowrap rounded-full bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200"
+                            >
+                              No A11y
                             </span>
                           )}
                         </div>
@@ -108,7 +138,11 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                         <span
                           className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${badge.className}`}
                         >
-                          {badge.label}
+                          {run.siteOutcome === 'passed' &&
+                          run.accessibilitySummary &&
+                          run.accessibilitySummary.uniqueViolationRuleGroups > 0
+                            ? 'Core: Passed'
+                            : badge.label}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-700">

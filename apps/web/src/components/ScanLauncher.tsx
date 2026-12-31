@@ -1,4 +1,5 @@
 import {
+  Accessibility,
   AlertTriangle,
   CheckCircle2,
   FlaskConical,
@@ -10,15 +11,19 @@ import {
   Square,
 } from 'lucide-react';
 import {
+  A11Y_MULTI_PAGE_DEMO_TARGET,
   CRAWL_PRESET_LIMITS,
   EXCLUDED_PATH_MAX_COUNT,
   ExcludedPathSchema,
   MULTI_PAGE_DEMO_TARGET,
   validateExternalUrlSyntax,
+  type AccessibilityConfig,
+  type AccessibilityProfile,
   type CrawlConfig,
   type CrawlPreset,
   type DemoTarget,
   type DemoTargetId,
+  type MultiPageFixtureId,
   type ScanLimitsSnapshot,
 } from '@sitelens/shared';
 
@@ -37,8 +42,12 @@ interface ScanLauncherProps {
   onAuthorizationCheckedChange: (checked: boolean) => void;
   crawlSourceMode: CrawlSourceMode;
   onCrawlSourceModeChange: (source: CrawlSourceMode) => void;
+  crawlFixtureId: MultiPageFixtureId;
+  onCrawlFixtureIdChange: (fixtureId: MultiPageFixtureId) => void;
   crawlConfig: CrawlConfig;
   onCrawlConfigChange: (config: CrawlConfig) => void;
+  accessibilityConfig: AccessibilityConfig;
+  onAccessibilityConfigChange: (config: AccessibilityConfig) => void;
   externalScanEnabled: boolean;
   siteCrawlEnabled: boolean;
   externalScanLimits: ScanLimitsSnapshot | null;
@@ -66,8 +75,12 @@ export function ScanLauncher({
   onAuthorizationCheckedChange,
   crawlSourceMode,
   onCrawlSourceModeChange,
+  crawlFixtureId,
+  onCrawlFixtureIdChange,
   crawlConfig,
   onCrawlConfigChange,
+  accessibilityConfig,
+  onAccessibilityConfigChange,
   externalScanEnabled,
   siteCrawlEnabled,
   externalScanLimits,
@@ -237,59 +250,137 @@ export function ScanLauncher({
       </div>
 
       {mode === 'demo' && (
-        <div
-          className="grid gap-3 md:grid-cols-2"
-          role="radiogroup"
-          aria-label="Demonstration target"
-        >
-          {targets.map((target) => {
-            const selected = target.id === selectedTargetId;
-            const isHealthy = target.expectedOutcome === 'passed';
-            const urlPreview = demoSiteOrigin ? `${demoSiteOrigin}${target.path}` : target.path;
+        <div className="space-y-4">
+          <div
+            className="grid gap-3 md:grid-cols-2"
+            role="radiogroup"
+            aria-label="Demonstration target"
+          >
+            {targets
+              .filter((t) => !t.isAccessibilityFixture)
+              .map((target) => {
+                const selected = target.id === selectedTargetId;
+                const isHealthy = target.expectedOutcome === 'passed';
+                const urlPreview = demoSiteOrigin ? `${demoSiteOrigin}${target.path}` : target.path;
 
-            return (
-              <button
-                key={target.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => onSelectTarget(target.id)}
-                disabled={busy}
-                className={`group flex flex-col items-start rounded-xl border p-4 text-left transition ${
-                  selected
-                    ? 'border-teal-600 bg-teal-50/40 ring-1 ring-teal-600'
-                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                } disabled:cursor-not-allowed disabled:opacity-75`}
-              >
-                <div className="mb-2 flex w-full items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                    {isHealthy ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    ) : (
-                      <AlertTriangle className="h-4 w-4 text-amber-600" />
-                    )}
-                    {target.name}
-                  </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${
-                      isHealthy
-                        ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                        : 'bg-amber-50 text-amber-800 ring-amber-200'
-                    }`}
+                return (
+                  <button
+                    key={target.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => onSelectTarget(target.id)}
+                    disabled={busy}
+                    className={`group flex flex-col items-start rounded-xl border p-4 text-left transition ${
+                      selected
+                        ? 'border-teal-600 bg-teal-50/40 ring-1 ring-teal-600'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                    } disabled:cursor-not-allowed disabled:opacity-75`}
                   >
-                    {isHealthy ? 'Expected: Pass' : 'Expected: Issues'}
-                  </span>
-                </div>
+                    <div className="mb-2 flex w-full items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                        {isHealthy ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4 text-amber-600" />
+                        )}
+                        {target.name}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${
+                          isHealthy
+                            ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                            : 'bg-amber-50 text-amber-800 ring-amber-200'
+                        }`}
+                      >
+                        {isHealthy ? 'Expected: Pass' : 'Expected: Issues'}
+                      </span>
+                    </div>
 
-                <p className="text-xs leading-relaxed text-slate-600">{target.description}</p>
+                    <p className="text-xs leading-relaxed text-slate-600">{target.description}</p>
 
-                <div className="mt-3 w-full space-y-1 border-t border-slate-200/80 pt-2.5 text-[11px]">
-                  <div className="truncate font-mono text-slate-700">{urlPreview}</div>
-                  <div className="text-slate-500">{target.expectedFindingsSummary}</div>
-                </div>
-              </button>
-            );
-          })}
+                    <div className="mt-3 w-full space-y-1 border-t border-slate-200/80 pt-2.5 text-[11px]">
+                      <div className="truncate font-mono text-slate-700">{urlPreview}</div>
+                      <div className="text-slate-500">{target.expectedFindingsSummary}</div>
+                    </div>
+                  </button>
+                );
+              })}
+          </div>
+
+          {targets.some((t) => t.isAccessibilityFixture) && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <Accessibility className="h-3.5 w-3.5 text-teal-700" />
+                <span>Accessibility Demo Fixtures (Phase 3A)</span>
+              </div>
+              <div
+                className="grid gap-3 md:grid-cols-2"
+                role="radiogroup"
+                aria-label="Accessibility demonstration target"
+              >
+                {targets
+                  .filter((t) => t.isAccessibilityFixture)
+                  .map((target) => {
+                    const selected = target.id === selectedTargetId;
+                    const isHealthy = target.expectedOutcome === 'passed';
+                    const urlPreview = demoSiteOrigin
+                      ? `${demoSiteOrigin}${target.path}`
+                      : target.path;
+
+                    return (
+                      <button
+                        key={target.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          onSelectTarget(target.id);
+                          if (!accessibilityConfig.enabled) {
+                            onAccessibilityConfigChange({
+                              ...accessibilityConfig,
+                              enabled: true,
+                            });
+                          }
+                        }}
+                        disabled={busy}
+                        className={`group flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
+                          selected
+                            ? 'border-teal-600 bg-teal-50/40 ring-1 ring-teal-600'
+                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                        } disabled:cursor-not-allowed disabled:opacity-75`}
+                      >
+                        <div className="mb-1.5 flex w-full items-center justify-between gap-2">
+                          <span className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                            {isHealthy ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                            )}
+                            {target.name}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ${
+                              isHealthy
+                                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                                : 'bg-amber-50 text-amber-800 ring-amber-200'
+                            }`}
+                          >
+                            {isHealthy ? 'No A11y Faults' : 'Intentional Faults'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-slate-600">
+                          {target.description}
+                        </p>
+                        <div className="mt-2 w-full truncate border-t border-slate-200/80 pt-1.5 font-mono text-[10px] text-slate-500">
+                          {urlPreview}
+                        </div>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -438,12 +529,43 @@ export function ScanLauncher({
           </div>
 
           {crawlSourceMode === 'fixture' ? (
-            <div className="rounded-lg border border-teal-200 bg-teal-50/50 p-3.5 text-xs text-slate-700">
-              <div className="font-semibold text-slate-900">{MULTI_PAGE_DEMO_TARGET.name}</div>
-              <p className="mt-0.5 text-slate-600">{MULTI_PAGE_DEMO_TARGET.description}</p>
-              <div className="mt-1.5 font-mono text-[11px] text-teal-800">
-                {(demoSiteOrigin ?? 'http://127.0.0.1:4174') + MULTI_PAGE_DEMO_TARGET.path}
-              </div>
+            <div
+              className="grid gap-2.5 sm:grid-cols-2"
+              role="radiogroup"
+              aria-label="Crawl fixture"
+            >
+              {[MULTI_PAGE_DEMO_TARGET, A11Y_MULTI_PAGE_DEMO_TARGET].map((fixture) => {
+                const selected = crawlFixtureId === fixture.id;
+                return (
+                  <button
+                    key={fixture.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={busy}
+                    onClick={() => {
+                      onCrawlFixtureIdChange(fixture.id);
+                      if (fixture.isAccessibilityFixture && !accessibilityConfig.enabled) {
+                        onAccessibilityConfigChange({
+                          ...accessibilityConfig,
+                          enabled: true,
+                        });
+                      }
+                    }}
+                    className={`rounded-lg border p-3.5 text-left text-xs transition ${
+                      selected
+                        ? 'border-teal-600 bg-teal-50/50 ring-1 ring-teal-600'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-semibold text-slate-900">{fixture.name}</div>
+                    <p className="mt-0.5 text-slate-600">{fixture.description}</p>
+                    <div className="mt-1.5 font-mono text-[11px] text-teal-800">
+                      {(demoSiteOrigin ?? 'http://127.0.0.1:4174') + fixture.path}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <>
@@ -637,9 +759,7 @@ export function ScanLauncher({
             <div>
               <div className="mb-1 font-semibold text-slate-800">Exclusions &amp; Scope Notes</div>
               <ul className="list-disc space-y-0.5 pl-4 text-slate-600">
-                <li>
-                  Does not submit forms, click buttons, log in, or run accessibility/perf audits
-                </li>
+                <li>Does not submit forms, click buttons, log in, or run performance audits</li>
                 <li>
                   Skips query-string links, downloads, auth/logout/delete paths, &amp; sensitive
                   URLs
@@ -651,6 +771,76 @@ export function ScanLauncher({
           </div>
         </div>
       )}
+
+      {/* Optional Automated Accessibility Module Configuration */}
+      <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-800">
+            <input
+              type="checkbox"
+              checked={accessibilityConfig.enabled}
+              disabled={busy}
+              onChange={(e) =>
+                onAccessibilityConfigChange({
+                  ...accessibilityConfig,
+                  enabled: e.target.checked,
+                })
+              }
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+            />
+            <span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                <Accessibility className="h-3.5 w-3.5 text-teal-700" />
+                Include Accessibility Analysis (WCAG 2.2 A/AA)
+              </span>
+              <span className="mt-0.5 block text-[11px] text-slate-600">
+                Runs locally bundled <code className="text-[10px]">axe-core</code> inside the
+                existing isolated browser session (no CDN requests, no popups). Does not certify
+                full WCAG compliance.
+              </span>
+            </span>
+          </label>
+
+          {accessibilityConfig.enabled && (
+            <div className="flex flex-wrap items-center gap-3 pl-6 text-xs lg:pl-0">
+              <label className="flex items-center gap-1.5">
+                <span className="font-medium text-slate-700">Rule Profile</span>
+                <select
+                  aria-label="Accessibility rule profile"
+                  value={accessibilityConfig.profile}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onAccessibilityConfigChange({
+                      ...accessibilityConfig,
+                      profile: e.target.value as AccessibilityProfile,
+                    })
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                >
+                  <option value="wcag22aa">WCAG 2.2 A/AA (Default)</option>
+                  <option value="wcag22aa_best_practice">WCAG 2.2 A/AA + Best Practices</option>
+                </select>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-1.5 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={accessibilityConfig.captureElementScreenshots}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onAccessibilityConfigChange({
+                      ...accessibilityConfig,
+                      captureElementScreenshots: e.target.checked,
+                    })
+                  }
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+                />
+                <span>Capture element screenshots</span>
+              </label>
+            </div>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

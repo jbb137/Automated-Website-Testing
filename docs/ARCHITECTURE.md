@@ -163,16 +163,27 @@ Instead of calling `route.fulfill({ response })` directly onto the original URL 
 - **Safe crawl optimizations:** Dirty-checked `buildFindingGroups()` inside `crawler.ts`, throttled `onProgress` writes (`500ms` unless page/link counts changed) in `run-service.ts`, and skipping `observationWindowMs`/`afterRender` after immediate transport-level nav failure or budget exhaustion.
 - **Diagnostic benchmark suite (`packages/engine/src/benchmark/`):** 7-group (`A`–`G`) controlled local fixture suite + 3-run repeatability across 5 targets, runnable via `npm run benchmark` (`--out <path>` for JSON report).
 
+## Phase 3A Accessibility Module Architecture (`packages/engine/src/accessibility/`)
+
+- **Reusable module envelope (`packages/shared/src/modules.ts`):** `TestModuleResultSchema` records per-module `moduleId`, `enabled`, `config`, `version`, `status`, `durationMs`, `coverage`, `findingCount`, `limitations`, `summary`, and `failureReason` so future Phase 3B+ modules reuse one uniform contract.
+- **Direct local `axe-core@4.14.1` execution (`runner.ts`):** Reads `node_modules/axe-core/axe.min.js` once in memory and executes inside the already-loaded guarded page via `frame.evaluate()` — zero CDN requests, zero extra pages/popups (keeping `browser-guard.ts`'s popup blocker 100% intact). Runs main frame + verified same-origin iframes only (`iframes: false`), counting `crossOriginFramesSkipped` and `inaccessibleFramesSkipped`. Enforces independent `15s` timeout + `abortSignal` cancellation; failures never erase core diagnostic findings.
+- **Mapping & sanitization (`mapper.ts`):** Maps `violations` → `detected_issue`, `incomplete` → `potential_issue`, `best-practice`-only rules → `informational` (never inflating WCAG violation totals). Preserves raw `axeImpact` (`null` → `info` / `Unrated`), extracts real measured contrast ratios directly from axe check `data`, attaches deterministic remediation templates + generic HTML examples (always rendered as plain text), and sanitizes HTML excerpts (`value`/`data-token`/`data-csrf`/URLs redacted, `<= 500` chars).
+- **Non-invasive element evidence (`evidence.ts`):** Read-only `getBoundingClientRect()` + `page.screenshot({ clip })` inside the current viewport without mutating target DOM styles/attributes. Caps at `10` crops/page, `25`/crawl, and `25 MB` total crawl screenshots; skips ambiguous/nested-frame/shadow-DOM/off-screen elements cleanly.
+- **Cross-page aggregation (`aggregate.ts`):** SHA-256 rule grouping + normalized element subgroups (`a11y_<fingerprint>`), excluding `inapplicable` rules from pass counts.
+- **Persistence & endpoints (`apps/api` `0.3.0-phase3a`):** Stores `accessibility.json` atomically in `data/crawl-pages/<runId>/`, compact `accessibilitySummary` & `moduleResults` on parent `data/runs/<runId>.json`, and serves `GET /api/runs/:runId/accessibility` (`bucket`, `severity`, `ruleId`, `wcagLevel`, `page`, `q`) plus element crop PNGs via `/api/runs/:runId/artifacts/:artifactId`.
+
 ## API Endpoints
 
 - `GET /api/health` — Live server health, active run ID, `externalScanEnabled`, `siteCrawlEnabled`, and real demo fixture reachability probe.
-- `GET /api/targets` — Authorized single-page demo targets (`healthy-demo`, `faulty-demo`).
-- `POST /api/runs` — Queue and execute `mode: 'demo'`, `mode: 'url'`, `mode: 'crawl'` (`url` + `authorized: true` or `fixtureId: 'multipage-demo'`), or legacy `{ targetId }` (`202 Accepted`, `400` invalid/rejected, `409` scan active).
+- `GET /api/targets` — Authorized single-page demo targets (`healthy-demo`, `faulty-demo`, plus `a11y-healthy-demo`, `a11y-faulty-demo`, `a11y-ambiguous-demo`, `a11y-mixed-demo`).
+- `POST /api/runs` — Queue and execute `mode: 'demo'`, `mode: 'url'`, `mode: 'crawl'` (`url` + `authorized: true` or `fixtureId: 'multipage-demo' | 'a11y-multipage-demo'`), or legacy `{ targetId }`, with optional `accessibility` config (`202 Accepted`, `400` invalid/rejected, `409` scan active).
 - `POST /api/runs/:runId/cancel` — Abort the active run, trigger resource cleanup, preserve completed pages, and mark `executionStatus: 'cancelled'` (`siteOutcome: 'inconclusive'` if partial pages exist).
 - `GET /api/runs` — List persisted run summaries (newest first).
 - `GET /api/runs/:runId` — Fetch full run record.
 - `GET /api/runs/:runId/pages/:pageId` — Fetch full child `CrawlPageRecord`.
 - `GET /api/runs/:runId/links` — Fetch grouped broken-link & skipped inventory (optional `?status=` and `?q=`).
+- `GET /api/runs/:runId/groups` — Fetch grouped diagnostic findings (optional filters).
+- `GET /api/runs/:runId/accessibility` — Fetch aggregated accessibility report, rule groups, page reports, passed/inapplicable rule IDs, and manual review checklist.
 - `GET /api/runs/:runId/artifacts/:artifactId` — Stream PNG screenshot (`image/png`, `X-Content-Type-Options: nosniff`).
 
 ## Future Database Migration Path

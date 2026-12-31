@@ -26,7 +26,7 @@ describe('@sitelens/shared schemas', () => {
   });
 
   it('resolves demo URLs from the configured origin', () => {
-    expect(DEMO_TARGETS).toHaveLength(2);
+    expect(DEMO_TARGETS).toHaveLength(6);
     expect(resolveDemoTargetUrl('healthy-demo', 'http://127.0.0.1:9999')).toBe(
       'http://127.0.0.1:9999/healthy',
     );

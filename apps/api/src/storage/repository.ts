@@ -1,4 +1,5 @@
 import type {
+  AccessibilityRunPayload,
   ArtifactMetadata,
   CrawlGroupsPayload,
   CrawlLinksPayload,
@@ -28,6 +29,8 @@ export interface RunRepository {
   getCrawlLinks(runId: string): Promise<CrawlLinksPayload | null>;
   saveCrawlGroups(payload: CrawlGroupsPayload): Promise<void>;
   getCrawlGroups(runId: string): Promise<CrawlGroupsPayload | null>;
+  saveAccessibilityReport(payload: AccessibilityRunPayload): Promise<void>;
+  getAccessibilityReport(runId: string): Promise<AccessibilityRunPayload | null>;
   saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata>;
   resolveArtifactFilePath(runId: string, artifactId: string): Promise<string | null>;
 }

@@ -1,11 +1,15 @@
+import { useState } from 'react';
 import { AlertCircle, Radar } from 'lucide-react';
 import type {
+  AccessibilityConfig,
   CrawlConfig,
   DemoTarget,
   DemoTargetId,
+  MultiPageFixtureId,
   RunRecord,
   ScanLimitsSnapshot,
 } from '@sitelens/shared';
+import { AccessibilityResultsView } from '../components/AccessibilityResultsView.js';
 import { CrawlProgressPanel } from '../components/CrawlProgressPanel.js';
 import { CrawlResultsView } from '../components/CrawlResultsView.js';
 import { FindingsList } from '../components/FindingsList.js';
@@ -26,8 +30,12 @@ interface ScanWorkspaceProps {
   onAuthorizationCheckedChange: (checked: boolean) => void;
   crawlSourceMode: CrawlSourceMode;
   onCrawlSourceModeChange: (source: CrawlSourceMode) => void;
+  crawlFixtureId: MultiPageFixtureId;
+  onCrawlFixtureIdChange: (fixtureId: MultiPageFixtureId) => void;
   crawlConfig: CrawlConfig;
   onCrawlConfigChange: (config: CrawlConfig) => void;
+  accessibilityConfig: AccessibilityConfig;
+  onAccessibilityConfigChange: (config: AccessibilityConfig) => void;
   externalScanEnabled: boolean;
   siteCrawlEnabled: boolean;
   externalScanLimits: ScanLimitsSnapshot | null;
@@ -59,8 +67,12 @@ export function ScanWorkspace({
   onAuthorizationCheckedChange,
   crawlSourceMode,
   onCrawlSourceModeChange,
+  crawlFixtureId,
+  onCrawlFixtureIdChange,
   crawlConfig,
   onCrawlConfigChange,
+  accessibilityConfig,
+  onAccessibilityConfigChange,
   externalScanEnabled,
   siteCrawlEnabled,
   externalScanLimits,
@@ -79,8 +91,15 @@ export function ScanWorkspace({
   onOpenRunById,
   loadingTargets,
 }: ScanWorkspaceProps) {
+  const [singlePageTab, setSinglePageTab] = useState<'diagnostics' | 'accessibility'>(
+    'diagnostics',
+  );
   const screenshotArtifact =
     activeRun?.artifacts.find((artifact) => artifact.kind === 'screenshot') ?? null;
+  const hasA11yResults =
+    activeRun?.accessibilitySummary !== null &&
+    activeRun?.accessibilitySummary !== undefined &&
+    activeRun.accessibilitySummary.status !== 'not_run';
 
   return (
     <div className="space-y-5">
@@ -130,8 +149,12 @@ export function ScanWorkspace({
           onAuthorizationCheckedChange={onAuthorizationCheckedChange}
           crawlSourceMode={crawlSourceMode}
           onCrawlSourceModeChange={onCrawlSourceModeChange}
+          crawlFixtureId={crawlFixtureId}
+          onCrawlFixtureIdChange={onCrawlFixtureIdChange}
           crawlConfig={crawlConfig}
           onCrawlConfigChange={onCrawlConfigChange}
+          accessibilityConfig={accessibilityConfig}
+          onAccessibilityConfigChange={onAccessibilityConfigChange}
           externalScanEnabled={externalScanEnabled}
           siteCrawlEnabled={siteCrawlEnabled}
           externalScanLimits={externalScanLimits}
@@ -182,21 +205,62 @@ export function ScanWorkspace({
             onCancel={isScanning ? onCancelScan : undefined}
             isCancelling={isCancelling}
           />
-          <ResultsOverview run={activeRun} />
-          <div className="grid gap-4 xl:grid-cols-12">
-            <div className="xl:col-span-7">
-              <FindingsList findings={activeRun.findings} isRunning={isScanning} />
+          {hasA11yResults && (
+            <div
+              role="tablist"
+              aria-label="Single-page results view"
+              className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={singlePageTab === 'diagnostics'}
+                onClick={() => setSinglePageTab('diagnostics')}
+                className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                  singlePageTab === 'diagnostics'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Diagnostics &amp; Evidence
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={singlePageTab === 'accessibility'}
+                onClick={() => setSinglePageTab('accessibility')}
+                className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                  singlePageTab === 'accessibility'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Accessibility ({activeRun.accessibilitySummary?.uniqueViolationRuleGroups ?? 0} rule
+                {(activeRun.accessibilitySummary?.uniqueViolationRuleGroups ?? 0) === 1 ? '' : 's'})
+              </button>
             </div>
-            <div className="xl:col-span-5">
-              <ScreenshotViewer
-                artifact={screenshotArtifact}
-                pageTitle={activeRun.page.pageTitle}
-                isRunning={isScanning}
-                inspectionCoverage={activeRun.inspectionCoverage}
-                renderSignals={activeRun.renderSignals}
-              />
-            </div>
-          </div>
+          )}
+          {hasA11yResults && singlePageTab === 'accessibility' ? (
+            <AccessibilityResultsView run={activeRun} isRunning={isScanning} />
+          ) : (
+            <>
+              <ResultsOverview run={activeRun} />
+              <div className="grid gap-4 xl:grid-cols-12">
+                <div className="xl:col-span-7">
+                  <FindingsList findings={activeRun.findings} isRunning={isScanning} />
+                </div>
+                <div className="xl:col-span-5">
+                  <ScreenshotViewer
+                    artifact={screenshotArtifact}
+                    pageTitle={activeRun.page.pageTitle}
+                    isRunning={isScanning}
+                    inspectionCoverage={activeRun.inspectionCoverage}
+                    renderSignals={activeRun.renderSignals}
+                  />
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

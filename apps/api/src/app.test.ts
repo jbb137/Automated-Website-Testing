@@ -57,10 +57,14 @@ describe('@sitelens/api integration', () => {
     expect(health.body.activeRunId).toBeNull();
 
     const targets = await request(app).get('/api/targets').expect(200);
-    expect(targets.body.targets).toHaveLength(2);
+    expect(targets.body.targets).toHaveLength(6);
     expect(targets.body.targets.map((t: { id: string }) => t.id)).toEqual([
       'healthy-demo',
       'faulty-demo',
+      'a11y-healthy-demo',
+      'a11y-faulty-demo',
+      'a11y-ambiguous-demo',
+      'a11y-mixed-demo',
     ]);
   });
 
@@ -525,6 +529,102 @@ describe('@sitelens/api integration', () => {
     const cancelledDone = await pollUntilTerminal(app, activeCrawl.body.id);
     expect(cancelledDone.executionStatus).toBe('cancelled');
     expect(cancelledDone.terminationReason).toBe('cancelled');
+    await runService.waitForIdle();
+  });
+
+  it('runs Phase 3A accessibility demo & crawl fixtures, serves filtered report and element crop PNG artifacts', async () => {
+    const a11yDir = join(tempDataDir, 'a11y-api-flow');
+    const config = loadApiConfig({
+      demoSiteOrigin: demoSite.origin,
+      dataDir: a11yDir,
+    });
+    const { app, runService } = createApiApp(config);
+
+    // 1. Single-page faulty accessibility fixture with element screenshots
+    const startFaulty = await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'demo',
+        targetId: 'a11y-faulty-demo',
+        accessibility: {
+          enabled: true,
+          profile: 'wcag22aa',
+          captureElementScreenshots: true,
+        },
+      })
+      .expect(202);
+    const faultyDone = await pollUntilTerminal(app, startFaulty.body.id);
+    expect(faultyDone.executionStatus).toBe('completed');
+    expect(faultyDone.accessibilitySummary?.uniqueViolationRuleGroups).toBe(7);
+    expect(faultyDone.moduleResults).toHaveLength(1);
+
+    const fullReport = await request(app)
+      .get(`/api/runs/${faultyDone.id}/accessibility`)
+      .expect(200);
+    expect(fullReport.body.groups).toHaveLength(7);
+
+    const filteredReport = await request(app)
+      .get(`/api/runs/${faultyDone.id}/accessibility?ruleId=color-contrast`)
+      .expect(200);
+    expect(filteredReport.body.groups).toHaveLength(1);
+    expect(filteredReport.body.groups[0].ruleId).toBe('color-contrast');
+
+    // Fetch element crop PNG artifact with nosniff header
+    const cropUrl = (
+      fullReport.body.groups as Array<{
+        elements: Array<{ elementScreenshotUrl: string | null }>;
+      }>
+    )
+      .flatMap((g) => g.elements)
+      .map((el) => el.elementScreenshotUrl)
+      .find((u): u is string => Boolean(u));
+    expect(cropUrl).toBeTruthy();
+    const cropRes = await request(app)
+      .get(cropUrl!)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect(cropRes.headers['content-type']).toBe('image/png');
+    expect(cropRes.headers['x-content-type-options']).toBe('nosniff');
+    expect((cropRes.body as Buffer).subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
+
+    // Path traversal guard on accessibility endpoint
+    await request(app).get('/api/runs/..%2Fsecret/accessibility').expect(400);
+
+    // 2. Multi-page accessibility fixture crawl (Fixture C)
+    const startCrawl = await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'crawl',
+        fixtureId: 'a11y-multipage-demo',
+        config: {
+          preset: 'quick',
+          maxPages: 10,
+          maxDepth: 2,
+          checkBrokenLinks: false,
+          captureScreenshots: true,
+        },
+        accessibility: {
+          enabled: true,
+          profile: 'wcag22aa',
+          captureElementScreenshots: true,
+        },
+      })
+      .expect(202);
+    const crawlDone = await pollUntilTerminal(app, startCrawl.body.id);
+    expect(crawlDone.executionStatus).toBe('completed');
+    expect(crawlDone.accessibilitySummary?.pagesAnalyzed).toBe(3);
+
+    const crawlA11y = await request(app).get(`/api/runs/${crawlDone.id}/accessibility`).expect(200);
+    const sharedLink = (
+      crawlA11y.body.groups as Array<{ ruleId: string; affectedPageCount: number }>
+    ).find((g) => g.ruleId === 'link-name');
+    expect(sharedLink?.affectedPageCount).toBe(3);
+
     await runService.waitForIdle();
   });
 });

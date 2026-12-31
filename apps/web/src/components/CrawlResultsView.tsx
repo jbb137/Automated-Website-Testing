@@ -26,6 +26,7 @@ import {
   linkStatusMeta,
   terminationReasonLabel,
 } from '../lib/format.js';
+import { AccessibilityResultsView } from './AccessibilityResultsView.js';
 import { FindingGroupsList } from './FindingGroupsList.js';
 import { FindingsList } from './FindingsList.js';
 import { ScreenshotViewer } from './ScreenshotViewer.js';
@@ -35,7 +36,7 @@ interface CrawlResultsViewProps {
   isRunning: boolean;
 }
 
-type CrawlTab = 'pages' | 'links' | 'findings';
+type CrawlTab = 'pages' | 'links' | 'findings' | 'accessibility';
 type PageFilter = 'all' | 'issues' | 'passed' | 'inconclusive' | 'blocked';
 type PageSort = 'order' | 'url' | 'status' | 'issues' | 'duration';
 type LinkFilter =
@@ -429,6 +430,22 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
         >
           Aggregated Findings ({totalDisplayedGroups})
         </button>
+        {run.accessibilitySummary && run.accessibilitySummary.status !== 'not_run' && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'accessibility'}
+            onClick={() => setActiveTab('accessibility')}
+            className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              activeTab === 'accessibility'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            Accessibility ({run.accessibilitySummary.uniqueViolationRuleGroups} rule
+            {run.accessibilitySummary.uniqueViolationRuleGroups === 1 ? '' : 's'})
+          </button>
+        )}
       </div>
 
       {/* PAGES TAB */}
@@ -780,6 +797,11 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
         ) : (
           <FindingsList findings={run.findings} isRunning={false} />
         ))}
+
+      {/* ACCESSIBILITY TAB */}
+      {activeTab === 'accessibility' && (
+        <AccessibilityResultsView run={run} isRunning={isActivelyRunning} />
+      )}
 
       {/* INDIVIDUAL CRAWLED PAGE DETAIL MODAL */}
       {selectedPageRecord && (

@@ -1,4 +1,5 @@
 import {
+  AccessibilityRunPayloadSchema,
   ApiErrorResponseSchema,
   CrawlGroupsPayloadSchema,
   CrawlLinksPayloadSchema,
@@ -7,6 +8,8 @@ import {
   RunListResponseSchema,
   RunRecordSchema,
   TargetsResponseSchema,
+  type AccessibilityConfig,
+  type AccessibilityRunPayload,
   type CrawlConfig,
   type CrawlGroupsPayload,
   type CrawlLinksPayload,
@@ -100,17 +103,33 @@ export async function fetchRun(runId: string): Promise<RunRecord> {
   return requestJson(`/api/runs/${encodeURIComponent(runId)}`, RunRecordSchema);
 }
 
-export async function createDemoRun(targetId: DemoTargetId): Promise<RunRecord> {
+export async function createDemoRun(
+  targetId: DemoTargetId,
+  accessibility?: AccessibilityConfig,
+): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
-    body: JSON.stringify({ mode: 'demo', targetId }),
+    body: JSON.stringify({
+      mode: 'demo',
+      targetId,
+      ...(accessibility ? { accessibility } : {}),
+    }),
   });
 }
 
-export async function createExternalUrlRun(url: string, authorized: true): Promise<RunRecord> {
+export async function createExternalUrlRun(
+  url: string,
+  authorized: true,
+  accessibility?: AccessibilityConfig,
+): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
-    body: JSON.stringify({ mode: 'url', url, authorized }),
+    body: JSON.stringify({
+      mode: 'url',
+      url,
+      authorized,
+      ...(accessibility ? { accessibility } : {}),
+    }),
   });
 }
 
@@ -118,21 +137,59 @@ export async function createCrawlExternalRun(
   url: string,
   authorized: true,
   config: CrawlConfig,
+  accessibility?: AccessibilityConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
-    body: JSON.stringify({ mode: 'crawl', url, authorized, config }),
+    body: JSON.stringify({
+      mode: 'crawl',
+      url,
+      authorized,
+      config,
+      ...(accessibility ? { accessibility } : {}),
+    }),
   });
 }
 
 export async function createCrawlFixtureRun(
   fixtureId: MultiPageFixtureId,
   config: CrawlConfig,
+  accessibility?: AccessibilityConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
-    body: JSON.stringify({ mode: 'crawl', fixtureId, config }),
+    body: JSON.stringify({
+      mode: 'crawl',
+      fixtureId,
+      config,
+      ...(accessibility ? { accessibility } : {}),
+    }),
   });
+}
+
+export async function fetchAccessibilityReport(
+  runId: string,
+  filters: {
+    bucket?: string;
+    severity?: string;
+    ruleId?: string;
+    wcagLevel?: string;
+    page?: string;
+    q?: string;
+  } = {},
+): Promise<AccessibilityRunPayload> {
+  const params = new URLSearchParams();
+  if (filters.bucket && filters.bucket !== 'all') params.set('bucket', filters.bucket);
+  if (filters.severity && filters.severity !== 'all') params.set('severity', filters.severity);
+  if (filters.ruleId && filters.ruleId !== 'all') params.set('ruleId', filters.ruleId);
+  if (filters.wcagLevel && filters.wcagLevel !== 'all') params.set('wcagLevel', filters.wcagLevel);
+  if (filters.page && filters.page !== 'all') params.set('page', filters.page);
+  if (filters.q) params.set('q', filters.q);
+  const query = params.toString();
+  return requestJson(
+    `/api/runs/${encodeURIComponent(runId)}/accessibility${query ? `?${query}` : ''}`,
+    AccessibilityRunPayloadSchema,
+  );
 }
 
 export async function cancelRunRequest(runId: string): Promise<RunRecord> {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  A11Y_MULTI_PAGE_DEMO_TARGET,
   DEFAULT_EXTERNAL_SCAN_LIMITS,
   MULTI_PAGE_DEMO_TARGET,
   countClassifications,
@@ -14,6 +15,8 @@ import {
   resolveCrawlLimitsSnapshot,
   resolveDemoTargetUrl,
   resolveMultiPageFixtureUrl,
+  type AccessibilityConfig,
+  type AccessibilityRunPayload,
   type ArtifactMetadata,
   type CrawlConfig,
   type CrawlGroupsPayload,
@@ -172,7 +175,10 @@ export class RunService {
     }
   }
 
-  async startDemoRun(targetId: DemoTargetId): Promise<RunRecord> {
+  async startDemoRun(
+    targetId: DemoTargetId,
+    accessibility?: AccessibilityConfig,
+  ): Promise<RunRecord> {
     this.assertNoActiveRun();
 
     const target = getDemoTargetById(targetId);
@@ -230,6 +236,9 @@ export class RunService {
       classificationCounts: emptyClassificationCounts(),
       findingGroupCounts: emptyFindingGroupCounts(),
       severityCounts: emptySeverityCounts(),
+      accessibilityConfig: accessibility ?? null,
+      accessibilitySummary: null,
+      moduleResults: [],
       artifacts: [],
       engineError: null,
     };
@@ -251,11 +260,16 @@ export class RunService {
       'allow_demo_origin',
       demoLimits,
       this.activeAbortController.signal,
+      accessibility,
     );
     return initialRun;
   }
 
-  async startExternalUrlRun(rawUrl: string, authorized: boolean): Promise<RunRecord> {
+  async startExternalUrlRun(
+    rawUrl: string,
+    authorized: boolean,
+    accessibility?: AccessibilityConfig,
+  ): Promise<RunRecord> {
     if (!this.externalScanEnabled) {
       throw new HttpError(
         503,
@@ -337,6 +351,9 @@ export class RunService {
       classificationCounts: emptyClassificationCounts(),
       findingGroupCounts: emptyFindingGroupCounts(),
       severityCounts: emptySeverityCounts(),
+      accessibilityConfig: accessibility ?? null,
+      accessibilitySummary: null,
+      moduleResults: [],
       artifacts: [],
       engineError: null,
     };
@@ -357,6 +374,7 @@ export class RunService {
       'strict_public',
       this.externalScanLimits,
       this.activeAbortController.signal,
+      accessibility,
     );
     return initialRun;
   }
@@ -364,12 +382,15 @@ export class RunService {
   async startCrawlFixtureRun(
     fixtureId: MultiPageFixtureId,
     config: CrawlConfig,
+    accessibility?: AccessibilityConfig,
   ): Promise<RunRecord> {
     this.assertNoActiveRun();
-    if (fixtureId !== 'multipage-demo') {
+    if (fixtureId !== 'multipage-demo' && fixtureId !== 'a11y-multipage-demo') {
       throw new HttpError(400, 'INVALID_FIXTURE', `Unknown crawl fixture: ${fixtureId}`);
     }
-    const startUrl = resolveMultiPageFixtureUrl(this.demoSiteOrigin);
+    const fixtureMeta =
+      fixtureId === 'a11y-multipage-demo' ? A11Y_MULTI_PAGE_DEMO_TARGET : MULTI_PAGE_DEMO_TARGET;
+    const startUrl = resolveMultiPageFixtureUrl(this.demoSiteOrigin, fixtureId);
     const limits = resolveCrawlLimitsSnapshot(config, { isDemoFixture: true });
     const runId = randomUUID();
     const createdAt = new Date().toISOString();
@@ -380,7 +401,7 @@ export class RunService {
       sourceType: 'demo_fixture',
       targetId: null,
       crawlFixtureId: fixtureId,
-      targetName: MULTI_PAGE_DEMO_TARGET.name,
+      targetName: fixtureMeta.name,
       targetUrl: startUrl,
       isControlledFixture: true,
       authorizationConfirmed: false,
@@ -418,6 +439,9 @@ export class RunService {
       classificationCounts: emptyClassificationCounts(),
       findingGroupCounts: emptyFindingGroupCounts(),
       severityCounts: emptySeverityCounts(),
+      accessibilityConfig: accessibility ?? null,
+      accessibilitySummary: null,
+      moduleResults: [],
       artifacts: [],
       engineError: null,
     };
@@ -439,6 +463,7 @@ export class RunService {
       config,
       true,
       this.activeAbortController.signal,
+      accessibility,
     );
     return initialRun;
   }
@@ -447,6 +472,7 @@ export class RunService {
     rawUrl: string,
     authorized: boolean,
     config: CrawlConfig,
+    accessibility?: AccessibilityConfig,
   ): Promise<RunRecord> {
     if (!this.externalScanEnabled || !this.siteCrawlEnabled) {
       throw new HttpError(
@@ -524,6 +550,9 @@ export class RunService {
       classificationCounts: emptyClassificationCounts(),
       findingGroupCounts: emptyFindingGroupCounts(),
       severityCounts: emptySeverityCounts(),
+      accessibilityConfig: accessibility ?? null,
+      accessibilitySummary: null,
+      moduleResults: [],
       artifacts: [],
       engineError: null,
     };
@@ -545,6 +574,7 @@ export class RunService {
       config,
       false,
       this.activeAbortController.signal,
+      accessibility,
     );
     return initialRun;
   }
@@ -556,6 +586,7 @@ export class RunService {
     config: CrawlConfig,
     isDemoFixture: boolean,
     abortSignal: AbortSignal,
+    accessibility?: AccessibilityConfig,
   ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
@@ -577,6 +608,7 @@ export class RunService {
         startUrl,
         urlPolicy,
         config,
+        accessibility,
         isDemoFixture,
         respectRobotsTxt: true,
         lookupFn: this.lookupFn,
@@ -607,7 +639,13 @@ export class RunService {
             });
           }
         },
-        onPageCompleted: async (pageRecord, screenshot, progress, liveCounts) => {
+        onPageCompleted: async (
+          pageRecord,
+          screenshot,
+          progress,
+          liveCounts,
+          elementScreenshots,
+        ) => {
           if (finished) return;
           if (screenshot) {
             await this.repository
@@ -622,6 +660,20 @@ export class RunService {
               .catch((err: unknown) => {
                 console.warn('[api] Failed to persist crawled page screenshot:', err);
               });
+          }
+          if (elementScreenshots && elementScreenshots.length > 0) {
+            for (const crop of elementScreenshots) {
+              await this.repository
+                .saveScreenshotArtifact({
+                  runId: initialRun.id,
+                  artifactId: crop.id,
+                  buffer: crop.buffer,
+                  width: crop.width,
+                  height: crop.height,
+                  capturedAt: crop.capturedAt,
+                })
+                .catch(() => undefined);
+            }
           }
           await this.repository.saveCrawlPage(pageRecord).catch((err: unknown) => {
             console.warn('[api] Failed to persist crawled page record:', err);
@@ -673,6 +725,9 @@ export class RunService {
         counts: crawlResult.findingGroupCounts,
         groups: crawlResult.findingGroups,
       });
+      if (crawlResult.accessibilityPayload) {
+        await this.repository.saveAccessibilityReport(crawlResult.accessibilityPayload);
+      }
 
       const firstPage = crawlResult.pageSummaries[0];
       const finalRun: RunRecord = {
@@ -714,6 +769,8 @@ export class RunService {
         classificationCounts: crawlResult.classificationCounts,
         findingGroupCounts: crawlResult.findingGroupCounts,
         severityCounts: countSeverities(crawlResult.findings),
+        accessibilitySummary: crawlResult.accessibilitySummary,
+        moduleResults: crawlResult.moduleResults,
         engineError: crawlResult.engineError,
       };
       await this.repository.updateRun(finalRun);
@@ -755,6 +812,7 @@ export class RunService {
     urlPolicy: UrlPolicyMode,
     limits: ScanLimitsSnapshot,
     abortSignal: AbortSignal,
+    accessibility?: AccessibilityConfig,
   ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
@@ -787,6 +845,7 @@ export class RunService {
         screenshotTimeoutMs: this.screenshotTimeoutMs,
         runTimeoutMs: limits.runTimeoutMs,
         limits,
+        accessibility,
         lookupFn: this.lookupFn,
         abortSignal,
         onStep: persistStep,
@@ -797,6 +856,24 @@ export class RunService {
       const artifacts: ArtifactMetadata[] = [];
       const findings = [...engineResult.findings];
       let siteOutcome = engineResult.siteOutcome;
+
+      if (engineResult.elementScreenshots.length > 0) {
+        for (const crop of engineResult.elementScreenshots) {
+          await this.repository
+            .saveScreenshotArtifact({
+              runId: initialRun.id,
+              artifactId: crop.id,
+              buffer: crop.buffer,
+              width: crop.width,
+              height: crop.height,
+              capturedAt: crop.capturedAt,
+            })
+            .catch(() => undefined);
+        }
+      }
+      if (engineResult.accessibilityPayload) {
+        await this.repository.saveAccessibilityReport(engineResult.accessibilityPayload);
+      }
 
       if (engineResult.screenshot) {
         try {
@@ -877,6 +954,8 @@ export class RunService {
         classificationCounts: countClassifications(findings),
         findingGroupCounts: buildFindingGroups(findings, initialRun.targetUrl).counts,
         severityCounts: countSeverities(findings),
+        accessibilitySummary: engineResult.accessibilitySummary,
+        moduleResults: engineResult.moduleResults,
         artifacts,
         engineError: engineResult.engineError,
       };
@@ -998,14 +1077,65 @@ export class RunService {
     };
   }
 
+  async getAccessibilityReport(
+    runId: string,
+    filters: {
+      bucket?: string;
+      severity?: string;
+      ruleId?: string;
+      wcagLevel?: string;
+      page?: string;
+      q?: string;
+    } = {},
+  ): Promise<AccessibilityRunPayload | null> {
+    const payload = await this.repository.getAccessibilityReport(runId);
+    if (!payload) return null;
+    const bucket = filters.bucket?.trim().toLowerCase();
+    const sev = filters.severity?.trim().toLowerCase();
+    const ruleId = filters.ruleId?.trim().toLowerCase();
+    const wcagLevel = filters.wcagLevel?.trim().toUpperCase();
+    const page = filters.page?.trim().toLowerCase();
+    const q = filters.q?.trim().toLowerCase();
+
+    const groups = payload.groups.filter((g) => {
+      if (bucket && bucket !== 'all' && g.bucket !== bucket) return false;
+      if (sev && sev !== 'all' && g.mappedSeverity !== sev) return false;
+      if (ruleId && ruleId !== 'all' && g.ruleId.toLowerCase() !== ruleId) return false;
+      if (wcagLevel && wcagLevel !== 'ALL' && (g.wcagLevel ?? '') !== wcagLevel) return false;
+      if (page && page !== 'all' && !g.affectedPages.some((p) => p.toLowerCase().includes(page))) {
+        return false;
+      }
+      if (
+        q &&
+        !`${g.ruleId} ${g.title} ${g.description} ${g.wcagCriteria.join(' ')}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return { ...payload, groups };
+  }
+
   async getArtifactFilePath(runId: string, artifactId: string): Promise<string | null> {
     const run = await this.repository.getRun(runId);
     if (!run) {
       return null;
     }
-    const hasArtifact =
+    let hasArtifact =
       run.artifacts.some((artifact) => artifact.id === artifactId) ||
       run.crawlPages.some((page) => page.screenshotArtifactId === artifactId);
+    if (!hasArtifact && (run.accessibilitySummary?.elementScreenshotsCaptured ?? 0) > 0) {
+      const a11y = await this.repository.getAccessibilityReport(runId);
+      if (a11y) {
+        hasArtifact = a11y.groups.some(
+          (g) =>
+            g.elements.some((el) => el.elementArtifactId === artifactId) ||
+            g.elementSubgroups.some((s) => s.sampleArtifactId === artifactId),
+        );
+      }
+    }
     if (!hasArtifact) {
       return null;
     }

@@ -6,3 +6,15 @@ export const RedirectHopSchema = z.object({
   statusCode: z.number().int().min(300).max(399),
 });
 export type RedirectHop = z.infer<typeof RedirectHopSchema>;
+
+export const FindingClassificationSchema = z.enum([
+  'detected_issue',
+  'potential_issue',
+  'scan_limitation',
+  'informational',
+  'legacy_unclassified',
+]);
+export type FindingClassification = z.infer<typeof FindingClassificationSchema>;
+
+export const FindingSeveritySchema = z.enum(['critical', 'high', 'medium', 'low', 'info']);
+export type FindingSeverity = z.infer<typeof FindingSeveritySchema>;

@@ -1,10 +1,18 @@
 import { randomUUID } from 'node:crypto';
+import type { AxeResults } from 'axe-core';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import {
+  ACCESSIBILITY_DEFAULT_TIMEOUT_MS,
+  ACCESSIBILITY_ELEMENT_SCREENSHOT_PAGE_CAP,
   DEFAULT_EXTERNAL_SCAN_LIMITS,
+  MAX_TOTAL_SCREENSHOT_BYTES_HARD_LIMIT,
   countClassifications,
+  emptyAccessibilitySummary,
   redactSensitiveUrl,
   sanitizeEvidenceText,
+  type AccessibilityConfig,
+  type AccessibilityRunPayload,
+  type AccessibilitySummary,
   type ClassificationCounts,
   type EngineError,
   type ExecutionStatus,
@@ -16,7 +24,15 @@ import {
   type ScanLimitation,
   type ScanLimitsSnapshot,
   type SiteOutcome,
+  type TestModuleResult,
 } from '@sitelens/shared';
+import {
+  accessibilitySummaryToModuleResult,
+  buildAccessibilityRunPayload,
+  type AccessibilityPageBundle,
+} from './accessibility/aggregate.js';
+import type { ElementCropBudget } from './accessibility/evidence.js';
+import { getBundledAxeInfo, runAccessibilityCheckOnPage } from './accessibility/runner.js';
 import { createRunContext } from './context.js';
 import { correlateAndClassifyRun } from './correlation.js';
 import type { BudgetExhaustionTracker } from './diagnostics/budget-summary.js';
@@ -57,11 +73,14 @@ export interface EngineRunInput {
   observationWindowMs?: number;
   runTimeoutMs?: number;
   limits?: Partial<ScanLimitsSnapshot>;
+  accessibility?: AccessibilityConfig;
+  accessibilityTimeoutMs?: number;
   abortSignal?: AbortSignal;
   onStep?: (step: string) => void;
   /** Internal testing hooks for verifying engine-error, DNS, and cleanup paths. */
   launchBrowser?: () => Promise<Browser>;
   captureScreenshot?: ScreenshotCaptureFn;
+  executeAxeOverride?: () => Promise<AxeResults>;
   modules?: CheckModule[];
   lookupFn?: DnsLookupFn;
   allowPrivateNetworkForTest?: boolean;
@@ -86,6 +105,11 @@ export interface EngineRunResult {
   /** Count of observed HTTP/HTTPS requests initiated by the page (document + subresources). */
   observedRequestCount: number;
   screenshot: CapturedScreenshot | null;
+  accessibilityPayload: AccessibilityRunPayload | null;
+  accessibilitySummary: AccessibilitySummary | null;
+  accessibilityPageBundle: AccessibilityPageBundle | null;
+  elementScreenshots: CapturedScreenshot[];
+  moduleResults: TestModuleResult[];
   engineError: EngineError | null;
 }
 
@@ -164,6 +188,12 @@ export interface SharedBrowserInspectionInput {
   screenshotTimeoutMs: number;
   captureScreenshotEnabled?: boolean;
   captureScreenshot?: ScreenshotCaptureFn;
+  accessibility?: AccessibilityConfig;
+  accessibilityTimeoutMs?: number;
+  elementCropBudget?: ElementCropBudget;
+  skipAccessibility?: boolean;
+  skipAccessibilityReason?: string;
+  executeAxeOverride?: () => Promise<AxeResults>;
   modules?: CheckModule[];
   lookupFn?: DnsLookupFn;
   allowPrivateNetworkForTest?: boolean;
@@ -203,11 +233,15 @@ export async function inspectPageInBrowser(
     page: Page | null;
     browserGuardState: BrowserGuardState | null;
     screenshot: CapturedScreenshot | null;
+    accessibilityPageBundle: AccessibilityPageBundle | null;
+    elementScreenshots: CapturedScreenshot[];
   } = {
     browserContext: null,
     page: null,
     browserGuardState: null,
     screenshot: null,
+    accessibilityPageBundle: null,
+    elementScreenshots: [],
   };
   let pageSummary = emptyPageSummary(input.targetUrl);
   let renderSignals: RenderSignals | null = null;
@@ -335,6 +369,51 @@ export async function inspectPageInBrowser(
     ) {
       await input.afterRender(resources.page);
     }
+
+    if (input.accessibility?.enabled) {
+      input.onStep?.('Running local axe-core accessibility analysis');
+      const eligible =
+        !input.skipAccessibility &&
+        pageSummary.navigationSucceeded &&
+        pageSummary.httpStatus === 200 &&
+        !context.hasRestrictedOrRateLimited() &&
+        !resources.browserGuardState?.hasTopLevelPolicyBlock();
+      const skipReason = input.skipAccessibility
+        ? (input.skipAccessibilityReason ?? 'Skipped duplicate or ineligible page.')
+        : !pageSummary.navigationSucceeded
+          ? 'Page navigation did not succeed.'
+          : pageSummary.httpStatus !== 200
+            ? `Main document returned HTTP ${pageSummary.httpStatus ?? 'unknown'} instead of HTTP 200.`
+            : context.hasRestrictedOrRateLimited()
+              ? 'Page was access-restricted or rate-limited.'
+              : resources.browserGuardState?.hasTopLevelPolicyBlock()
+                ? 'Top-level navigation was blocked by safety policy.'
+                : null;
+      const cropBudget: ElementCropBudget = input.elementCropBudget ?? {
+        remainingForCrawl: ACCESSIBILITY_ELEMENT_SCREENSHOT_PAGE_CAP,
+        remainingBytes: Math.max(
+          0,
+          MAX_TOTAL_SCREENSHOT_BYTES_HARD_LIMIT - (resources.screenshot?.buffer.byteLength ?? 0),
+        ),
+      };
+      const a11yRes = await runAccessibilityCheckOnPage({
+        runId: input.runId,
+        page: resources.page,
+        pageUrl: pageSummary.finalUrl ?? input.targetUrl,
+        config: input.accessibility,
+        pageEligible: eligible,
+        skipReason,
+        partialRenderWarning:
+          Boolean(input.budget?.hasAnyLimitReached()) ||
+          renderSignals?.screenshotAssessment === 'minimal_or_blank',
+        timeoutMs: input.accessibilityTimeoutMs ?? ACCESSIBILITY_DEFAULT_TIMEOUT_MS,
+        abortSignal: input.abortSignal,
+        elementCropBudget: cropBudget,
+        executeAxeOverride: input.executeAxeOverride,
+      });
+      resources.accessibilityPageBundle = a11yRes.bundle;
+      resources.elementScreenshots = a11yRes.elementScreenshots;
+    }
   };
 
   try {
@@ -404,6 +483,31 @@ export async function inspectPageInBrowser(
       context.addLimitation(extra);
     }
 
+    let accessibilityPayload: AccessibilityRunPayload | null = null;
+    let accessibilitySummary: AccessibilitySummary | null = null;
+    const moduleResults: TestModuleResult[] = [];
+    if (input.accessibility?.enabled && resources.accessibilityPageBundle) {
+      const { version: axeVersion } = getBundledAxeInfo();
+      accessibilityPayload = buildAccessibilityRunPayload(
+        input.runId,
+        input.accessibility.profile,
+        axeVersion,
+        [resources.accessibilityPageBundle],
+        {
+          pagesEligible: resources.accessibilityPageBundle.report.status === 'skipped' ? 0 : 1,
+          overallDurationMs: resources.accessibilityPageBundle.report.durationMs,
+        },
+      );
+      accessibilitySummary = accessibilityPayload.summary;
+      moduleResults.push(
+        accessibilitySummaryToModuleResult(
+          accessibilitySummary,
+          input.accessibility.profile,
+          input.accessibility.captureElementScreenshots,
+        ),
+      );
+    }
+
     return {
       runId: input.runId,
       executionStatus: 'completed',
@@ -422,6 +526,11 @@ export async function inspectPageInBrowser(
       classificationCounts: correlated.classificationCounts,
       observedRequestCount,
       screenshot: resources.screenshot,
+      accessibilityPayload,
+      accessibilitySummary,
+      accessibilityPageBundle: resources.accessibilityPageBundle,
+      elementScreenshots: resources.elementScreenshots,
+      moduleResults,
       engineError: null,
     };
   } catch (error: unknown) {
@@ -446,6 +555,16 @@ export async function inspectPageInBrowser(
       isConfirmedSiteDefect: false,
     }));
 
+    const cancelledA11ySummary = input.accessibility?.enabled
+      ? emptyAccessibilitySummary(
+          code === 'RUN_CANCELLED' ? 'cancelled' : 'failed',
+          input.accessibility.profile,
+        )
+      : null;
+    if (cancelledA11ySummary) {
+      cancelledA11ySummary.limitations = [message.slice(0, 400)];
+    }
+
     return {
       runId: input.runId,
       executionStatus: code === 'RUN_CANCELLED' ? 'cancelled' : 'engine_error',
@@ -469,6 +588,20 @@ export async function inspectPageInBrowser(
       classificationCounts: countClassifications(partialFindings),
       observedRequestCount,
       screenshot: null,
+      accessibilityPayload: null,
+      accessibilitySummary: cancelledA11ySummary,
+      accessibilityPageBundle: null,
+      elementScreenshots: [],
+      moduleResults:
+        cancelledA11ySummary && input.accessibility
+          ? [
+              accessibilitySummaryToModuleResult(
+                cancelledA11ySummary,
+                input.accessibility.profile,
+                input.accessibility.captureElementScreenshots,
+              ),
+            ]
+          : [],
       engineError: {
         code,
         message: message.slice(0, 1000),
@@ -555,6 +688,11 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
         classificationCounts: correlated.classificationCounts,
         observedRequestCount: 0,
         screenshot: null,
+        accessibilityPayload: null,
+        accessibilitySummary: null,
+        accessibilityPageBundle: null,
+        elementScreenshots: [],
+        moduleResults: [],
         engineError: null,
       };
     }
@@ -608,6 +746,9 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       limits,
       screenshotTimeoutMs,
       captureScreenshot: input.captureScreenshot,
+      accessibility: input.accessibility,
+      accessibilityTimeoutMs: input.accessibilityTimeoutMs,
+      executeAxeOverride: input.executeAxeOverride,
       modules: input.modules,
       lookupFn: input.lookupFn,
       allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
@@ -635,6 +776,11 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       classificationCounts: countClassifications([]),
       observedRequestCount: 0,
       screenshot: null,
+      accessibilityPayload: null,
+      accessibilitySummary: null,
+      accessibilityPageBundle: null,
+      elementScreenshots: [],
+      moduleResults: [],
       engineError: {
         code: 'ENGINE_EXECUTION_ERROR',
         message: message.slice(0, 1000),

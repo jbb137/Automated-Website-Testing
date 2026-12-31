@@ -52,11 +52,16 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 - Scan-wide `BudgetExhaustionTracker` consolidating `request_limit`, `byte_limit`, `time_limit`, `screenshot_limit`, `url_inventory_limit`, `queue_size_limit`, and `link_check_limit` into single `resource_limit` findings.
 - Refined soft-404 heuristic (eliminating `"HEAD 404 Fallback OK"` false positives), specific diagnostic templates, safe crawl optimizations, and 7-group `npm run benchmark` validation + repeatability suite.
 
-## Phase 3 — SQLite Persistence, Projects & Expanded Check Modules _(Next)_
+## Phase 3A — Automated Accessibility Testing _(Current)_
+
+- Direct local `axe-core@4.14.1` (`MPL-2.0`, exact pin, zero CDN, zero popups, zero DOM mutation) with reusable `TestModuleResult` envelope.
+- WCAG 2.0/2.1/2.2 A/AA rule profile + optional `best-practice` extension (separate from WCAG violation totals), honest compliance wording, and `MANUAL_REVIEW_CHECKLIST`.
+- Non-invasive read-only element crop screenshots (`10`/page, `25`/crawl, `25 MB` cap), cross-page rule grouping, Fixtures A–E, active **Accessibility** sidebar module, and `npm run benchmark:a11y` (19 scenarios + overhead checks).
+
+## Phase 3B+ — SQLite Persistence, Projects & Expanded Check Modules _(Next)_
 
 - Swap `JsonRunRepository` for SQLite behind `RunRepository` (preserving zero-cost local execution).
 - Saved Projects and reusable scan configurations.
-- Accessibility audits via open-source `axe-core` (`@axe-core/playwright`).
 - Core Web Vitals & basic performance timing metrics (`TTFB`, `LCP`, `CLS`, page weight).
 - Responsive viewport testing (mobile, tablet, desktop) with per-viewport screenshots.
 - Cross-browser testing support (Chromium, Firefox, WebKit).

@@ -25,13 +25,21 @@ export function createRunsRouter(runService: RunService): Router {
   router.post('/', async (req, res) => {
     const parsed = CreateRunRequestSchema.parse(req.body);
     if ('mode' in parsed && parsed.mode === 'url') {
-      const run = await runService.startExternalUrlRun(parsed.url, parsed.authorized);
+      const run = await runService.startExternalUrlRun(
+        parsed.url,
+        parsed.authorized,
+        parsed.accessibility,
+      );
       res.status(202).json(run);
       return;
     }
     if ('mode' in parsed && parsed.mode === 'crawl') {
       if ('fixtureId' in parsed) {
-        const run = await runService.startCrawlFixtureRun(parsed.fixtureId, parsed.config);
+        const run = await runService.startCrawlFixtureRun(
+          parsed.fixtureId,
+          parsed.config,
+          parsed.accessibility,
+        );
         res.status(202).json(run);
         return;
       }
@@ -39,11 +47,13 @@ export function createRunsRouter(runService: RunService): Router {
         parsed.url,
         parsed.authorized,
         parsed.config,
+        parsed.accessibility,
       );
       res.status(202).json(run);
       return;
     }
-    const run = await runService.startDemoRun(parsed.targetId);
+    const accessibility = 'accessibility' in parsed ? parsed.accessibility : undefined;
+    const run = await runService.startDemoRun(parsed.targetId, accessibility);
     res.status(202).json(run);
   });
 
@@ -96,6 +106,26 @@ export function createRunsRouter(runService: RunService): Router {
         404,
         'GROUPS_NOT_FOUND',
         `Grouped findings were not found for run ${runId}.`,
+      );
+    }
+    res.status(200).json(payload);
+  });
+
+  router.get('/:runId/accessibility', async (req, res) => {
+    const runId = parseUuidParam(req.params.runId, 'runId');
+    const payload = await runService.getAccessibilityReport(runId, {
+      bucket: typeof req.query.bucket === 'string' ? req.query.bucket : undefined,
+      severity: typeof req.query.severity === 'string' ? req.query.severity : undefined,
+      ruleId: typeof req.query.ruleId === 'string' ? req.query.ruleId : undefined,
+      wcagLevel: typeof req.query.wcagLevel === 'string' ? req.query.wcagLevel : undefined,
+      page: typeof req.query.page === 'string' ? req.query.page : undefined,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+    });
+    if (!payload) {
+      throw new HttpError(
+        404,
+        'ACCESSIBILITY_NOT_FOUND',
+        `Accessibility results were not found for run ${runId}.`,
       );
     }
     res.status(200).json(payload);

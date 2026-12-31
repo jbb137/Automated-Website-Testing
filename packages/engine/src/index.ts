@@ -100,3 +100,23 @@ export {
   isProxyTransportErrorMessage,
   isStorageOrPermissionMessage,
 } from './diagnostics/rules.js';
+export {
+  accessibilitySummaryToModuleResult,
+  buildAccessibilityRunPayload,
+  type AccessibilityPageBundle,
+} from './accessibility/aggregate.js';
+export {
+  getAxeTagsForProfile,
+  getBundledAxeInfo,
+  runAccessibilityCheckOnPage,
+  type RunAccessibilityInput,
+  type RunAccessibilityPageOutput,
+} from './accessibility/runner.js';
+export {
+  buildAccessibilityRuleFingerprint,
+  extractWcagMetadata,
+  mapAxeImpactToSeverity,
+  mapAxeRuleResult,
+  normalizeSelectorForSubgroup,
+  sanitizeHtmlExcerpt,
+} from './accessibility/mapper.js';

@@ -169,6 +169,13 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
       ? 'Execution finished, but restrictions, policy blocks, uncertain errors, or incomplete rendering prevented a conclusive result. Manual verification is recommended.'
       : `${detectedCount} detected website ${detectedCount === 1 ? 'issue was' : 'issues were'} observed during the executed browser checks.`;
 
+  const a11y =
+    run.accessibilitySummary && run.accessibilitySummary.status !== 'not_run'
+      ? run.accessibilitySummary
+      : null;
+  const hasA11yViolations = a11y !== null && a11y.uniqueViolationRuleGroups > 0;
+  const coreLabel = hasA11yViolations && isPassed ? 'Core: Passed' : badge.label;
+
   return (
     <div role="status" className={`rounded-xl border p-4 ${containerClass}`}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -180,8 +187,19 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
               <span
                 className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${badge.className}`}
               >
-                {badge.label}
+                {coreLabel}
               </span>
+              {a11y && hasA11yViolations && (
+                <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800 ring-1 ring-rose-200">
+                  A11y: {a11y.uniqueViolationRuleGroups} rule
+                  {a11y.uniqueViolationRuleGroups === 1 ? '' : 's'}
+                </span>
+              )}
+              {a11y && !hasA11yViolations && a11y.status === 'partial' && (
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                  A11y: Partial
+                </span>
+              )}
               <span
                 className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${coverage.className}`}
               >

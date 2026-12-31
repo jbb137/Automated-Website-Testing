@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  AccessibilityConfigSchema,
+  AccessibilityPageReportSchema,
+  AccessibilitySummarySchema,
+} from './accessibility.js';
+import {
   CrawlConfigSchema,
   CrawlLimitsSnapshotSchema,
   CrawlProgressSchema,
@@ -14,11 +19,23 @@ import {
   FindingGroupCountsSchema,
   FrameContextSchema,
 } from './diagnostics.js';
-import { RedirectHopSchema } from './models-primitives.js';
+import { TestModuleResultSchema } from './modules.js';
+import {
+  FindingClassificationSchema,
+  FindingSeveritySchema,
+  RedirectHopSchema,
+} from './models-primitives.js';
 import { DemoTargetIdSchema, DemoTargetSchema, MultiPageFixtureIdSchema } from './targets.js';
 import { MAX_EXTERNAL_URL_LENGTH } from './url-policy.js';
 
-export { RedirectHopSchema, type RedirectHop } from './models-primitives.js';
+export {
+  FindingClassificationSchema,
+  FindingSeveritySchema,
+  RedirectHopSchema,
+  type FindingClassification,
+  type FindingSeverity,
+  type RedirectHop,
+} from './models-primitives.js';
 
 export const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -40,15 +57,6 @@ export type ExecutionStatus = z.infer<typeof ExecutionStatusSchema>;
 
 export const SiteOutcomeSchema = z.enum(['passed', 'issues_found', 'inconclusive']);
 export type SiteOutcome = z.infer<typeof SiteOutcomeSchema>;
-
-export const FindingClassificationSchema = z.enum([
-  'detected_issue',
-  'potential_issue',
-  'scan_limitation',
-  'informational',
-  'legacy_unclassified',
-]);
-export type FindingClassification = z.infer<typeof FindingClassificationSchema>;
 
 export const InspectionCoverageSchema = z.enum([
   'full',
@@ -95,9 +103,6 @@ export const FindingCategorySchema = z.enum([
   'soft_404_suspected',
 ]);
 export type FindingCategory = z.infer<typeof FindingCategorySchema>;
-
-export const FindingSeveritySchema = z.enum(['critical', 'high', 'medium', 'low', 'info']);
-export type FindingSeverity = z.infer<typeof FindingSeveritySchema>;
 
 export const RelatedEventSchema = z.object({
   eventType: z.string().min(1),
@@ -251,6 +256,7 @@ export const CrawlPageRecordSchema = CrawlPageSummarySchema.extend({
   classificationCounts: ClassificationCountsSchema.nullable().default(null),
   severityCounts: SeverityCountsSchema,
   artifacts: z.array(ArtifactMetadataSchema).default([]),
+  accessibilityReport: AccessibilityPageReportSchema.nullable().default(null),
   startedAt: z.string().datetime(),
   completedAt: z.string().datetime(),
   engineError: EngineErrorSchema.nullable().default(null),
@@ -301,6 +307,9 @@ export const RunRecordSchema = z.object({
   classificationCounts: ClassificationCountsSchema.nullable().default(null),
   findingGroupCounts: FindingGroupCountsSchema.nullable().default(null),
   severityCounts: SeverityCountsSchema,
+  accessibilityConfig: AccessibilityConfigSchema.nullable().default(null),
+  accessibilitySummary: AccessibilitySummarySchema.nullable().default(null),
+  moduleResults: z.array(TestModuleResultSchema).default([]),
   artifacts: z.array(ArtifactMetadataSchema),
   engineError: EngineErrorSchema.nullable(),
 });
@@ -332,6 +341,7 @@ export const RunSummarySchema = z.object({
   pagesInspected: z.number().int().nonnegative().default(0),
   uniqueBrokenLinks: z.number().int().nonnegative().default(0),
   brokenLinkOccurrences: z.number().int().nonnegative().default(0),
+  accessibilitySummary: AccessibilitySummarySchema.nullable().default(null),
   hasScreenshot: z.boolean(),
 });
 export type RunSummary = z.infer<typeof RunSummarySchema>;
@@ -340,6 +350,7 @@ export const DemoRunRequestSchema = z
   .object({
     mode: z.literal('demo'),
     targetId: DemoTargetIdSchema,
+    accessibility: AccessibilityConfigSchema.optional(),
   })
   .strict();
 
@@ -348,6 +359,7 @@ export const ExternalUrlRunRequestSchema = z
     mode: z.literal('url'),
     url: z.string().min(1).max(MAX_EXTERNAL_URL_LENGTH),
     authorized: z.literal(true),
+    accessibility: AccessibilityConfigSchema.optional(),
   })
   .strict();
 
@@ -364,6 +376,7 @@ export const CrawlExternalRunRequestSchema = z
       captureScreenshots: true,
       excludedPaths: [],
     }),
+    accessibility: AccessibilityConfigSchema.optional(),
   })
   .strict();
 
@@ -379,6 +392,7 @@ export const CrawlFixtureRunRequestSchema = z
       captureScreenshots: true,
       excludedPaths: [],
     }),
+    accessibility: AccessibilityConfigSchema.optional(),
   })
   .strict();
 
@@ -500,6 +514,7 @@ export function toRunSummary(run: RunRecord): RunSummary {
         : 1,
     uniqueBrokenLinks: run.linkSummary?.uniqueBrokenDestinations ?? 0,
     brokenLinkOccurrences: run.linkSummary?.brokenLinkOccurrences ?? 0,
+    accessibilitySummary: run.accessibilitySummary ?? null,
     hasScreenshot:
       run.artifacts.some((artifact) => artifact.kind === 'screenshot') ||
       run.crawlPages.some((p) => p.hasScreenshot),

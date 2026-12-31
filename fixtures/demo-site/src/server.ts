@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createAccessibilityFixtureHandler } from './accessibility.js';
 import { createMultiPageFixtureHandler } from './multipage.js';
 
 const MIME_TYPES: Record<string, string> = {
@@ -76,6 +77,7 @@ function sendFile(res: ServerResponse, filePath: string): void {
 function handleRequest(
   publicDir: string,
   multiPageHandler: ReturnType<typeof createMultiPageFixtureHandler>['handle'],
+  a11yHandler: ReturnType<typeof createAccessibilityFixtureHandler>['handle'],
   req: IncomingMessage,
   res: ServerResponse,
 ): void {
@@ -93,6 +95,10 @@ function handleRequest(
   }
 
   if (multiPageHandler(req, res, requestUrl)) {
+    return;
+  }
+
+  if (a11yHandler(req, res, requestUrl)) {
     return;
   }
 
@@ -152,9 +158,10 @@ export async function startDemoSiteServer(
   const requestedPort = options.port ?? Number(process.env.DEMO_SITE_PORT ?? '4174');
   const publicDir = resolvePublicDir();
   const multiPageFixture = createMultiPageFixtureHandler();
+  const a11yFixture = createAccessibilityFixtureHandler();
 
   const server = createServer((req, res) => {
-    handleRequest(publicDir, multiPageFixture.handle, req, res);
+    handleRequest(publicDir, multiPageFixture.handle, a11yFixture.handle, req, res);
   });
 
   await new Promise<void>((resolveListen, rejectListen) => {

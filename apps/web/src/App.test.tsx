@@ -8,6 +8,7 @@ import {
   emptyFindingGroupCounts,
   emptyLinkCheckSummary,
   resolveCrawlLimitsSnapshot,
+  toRunSummary,
   type CrawlGroupsPayload,
   type CrawlLinksPayload,
   type CrawlPageRecord,
@@ -140,6 +141,9 @@ const FAULTY_RUN: RunRecord = {
     informational: 0,
   },
   findingGroupCounts: null,
+  accessibilityConfig: null,
+  accessibilitySummary: null,
+  moduleResults: [],
   severityCounts: { critical: 0, high: 0, medium: 2, low: 0, info: 0 },
   artifacts: [
     {
@@ -317,7 +321,7 @@ describe('SiteLens QA Dashboard (App)', () => {
 
     const urlInput = screen.getByLabelText(/Website URL/i);
     const runBtn = screen.getByRole('button', { name: /Run Scan/i });
-    const checkbox = screen.getByRole('checkbox');
+    const checkbox = screen.getByRole('checkbox', { name: /I own this website/i });
 
     await user.type(urlInput, 'http://127.0.0.1:4174/healthy');
     expect(
@@ -489,6 +493,7 @@ describe('SiteLens QA Dashboard (App)', () => {
         scanLimitations: 0,
         informational: 0,
       },
+      accessibilityReport: null,
       severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
       artifacts: [],
       startedAt: '2026-12-29T16:10:00.000Z',
@@ -627,5 +632,54 @@ describe('SiteLens QA Dashboard (App)', () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /missing-404/i }));
     expect(screen.getByText(/Source Pages \(2\)/i)).toBeInTheDocument();
+  });
+
+  it('activates Accessibility sidebar route, shows legacy "not performed" wording, and toggles accessibility analysis on launcher', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/health') return mockJsonResponse(HEALTH_OK);
+      if (url === '/api/targets') return mockJsonResponse({ targets: DEMO_TARGETS });
+      if (url === '/api/runs' && (!init?.method || init.method === 'GET')) {
+        return mockJsonResponse({
+          runs: [toRunSummary(FAULTY_RUN)],
+        });
+      }
+      if (url === `/api/runs/${FAULTY_RUN.id}`) return mockJsonResponse(FAULTY_RUN);
+      return mockJsonResponse({ error: { code: 'NOT_FOUND', message: 'not found' } }, 404);
+    });
+
+    render(<App />);
+    await screen.findByText('Ready to run your first scan');
+
+    // Toggle accessibility analysis opt-in on launcher
+    const a11yToggle = screen.getByRole('checkbox', { name: /Include Accessibility Analysis/i });
+    expect(a11yToggle).not.toBeChecked();
+    await user.click(a11yToggle);
+    expect(screen.getByLabelText(/Accessibility rule profile/i)).toBeInTheDocument();
+
+    // All 4 single-page accessibility fixtures (A, B, D, E) appear in Demo Fixtures
+    expect(
+      screen.getByRole('radio', { name: /Accessible Page Demo \(Fixture A\)/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('radio', { name: /Accessibility Faults Demo \(Fixture B\)/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('radio', { name: /Ambiguous Accessibility Demo \(Fixture D\)/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('radio', { name: /Mixed Diagnostic & A11y Demo \(Fixture E\)/i }),
+    ).toBeInTheDocument();
+
+    // Run History shows muted "No A11y" pill for legacy run (never "0 violations")
+    await user.click(screen.getByRole('button', { name: /Run History/i }));
+    expect(await screen.findByText('No A11y')).toBeInTheDocument();
+
+    // Dedicated Accessibility route lists Fixture C as well and renders honest empty state
+    await user.click(screen.getByRole('button', { name: /^Accessibility$/i }));
+    expect(await screen.findByText('Accessibility Analysis')).toBeInTheDocument();
+    expect(screen.getByText(/Multi-Page Accessibility Site \(Fixture C\)/i)).toBeInTheDocument();
+    expect(screen.getByText('No accessibility scan selected yet')).toBeInTheDocument();
   });
 });

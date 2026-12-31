@@ -12,7 +12,7 @@ import {
 import type { HealthResponse } from '@sitelens/shared';
 import { HealthIndicator } from './HealthIndicator.js';
 
-export type ActiveRoute = 'scan' | 'history';
+export type ActiveRoute = 'scan' | 'accessibility' | 'history';
 
 interface SidebarProps {
   activeRoute: ActiveRoute;
@@ -26,7 +26,6 @@ interface SidebarProps {
 
 const PLANNED_ITEMS = [
   { label: 'Projects', icon: FolderKanban },
-  { label: 'Accessibility', icon: Accessibility },
   { label: 'Performance', icon: Gauge },
   { label: 'Visual Regression', icon: Image },
   { label: 'Client Reports', icon: FileText },
@@ -50,16 +49,16 @@ export function Sidebar({
         </div>
         <div>
           <div className="text-sm font-bold tracking-tight text-slate-900">SiteLens QA</div>
-          <div className="text-[11px] font-medium text-teal-700">Local Alpha · Phase 2D</div>
+          <div className="text-[11px] font-medium text-teal-700">Local Alpha · Phase 3A</div>
         </div>
       </div>
 
       <nav className="flex-1 space-y-6 px-3 py-4" aria-label="Primary">
         <div>
-          <div className="mb-2 px-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+          <div className="mb-2 px-2 text-[11px] font-semibold tracking-wider text-slate-600 uppercase">
             Workspace
           </div>
-          <div className="flex flex-row gap-1 lg:flex-col">
+          <div className="flex flex-row flex-wrap gap-1 lg:flex-col">
             <button
               type="button"
               onClick={() => onNavigate('scan')}
@@ -71,6 +70,18 @@ export function Sidebar({
             >
               <Play className="h-4 w-4 shrink-0" />
               <span>New Scan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('accessibility')}
+              className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
+                activeRoute === 'accessibility'
+                  ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-200/80'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <Accessibility className="h-4 w-4 shrink-0" />
+              <span>Accessibility</span>
             </button>
             <button
               type="button"
@@ -93,7 +104,7 @@ export function Sidebar({
         </div>
 
         <div className="hidden lg:block">
-          <div className="mb-2 px-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+          <div className="mb-2 px-2 text-[11px] font-semibold tracking-wider text-slate-600 uppercase">
             Planned Modules
           </div>
           <div className="space-y-0.5">

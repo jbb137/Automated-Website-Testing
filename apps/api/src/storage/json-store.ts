@@ -3,12 +3,14 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import {
+  AccessibilityRunPayloadSchema,
   CrawlGroupsPayloadSchema,
   CrawlLinksPayloadSchema,
   CrawlPageRecordSchema,
   RunRecordSchema,
   UuidSchema,
   toRunSummary,
+  type AccessibilityRunPayload,
   type ArtifactMetadata,
   type CrawlGroupsPayload,
   type CrawlLinksPayload,
@@ -239,6 +241,33 @@ export class JsonRunRepository implements RunRepository {
     }
     const raw = await readFile(targetPath, 'utf8');
     return CrawlGroupsPayloadSchema.parse(JSON.parse(raw));
+  }
+
+  async saveAccessibilityReport(payload: AccessibilityRunPayload): Promise<void> {
+    assertSafeUuid(payload.runId, 'runId');
+    const validated = AccessibilityRunPayloadSchema.parse(payload);
+    await this.enqueueWrite(`${validated.runId}:accessibility`, async () => {
+      await this.ensureDirectories();
+      const dir = this.resolveSafeChild(this.crawlPagesDir, validated.runId);
+      await mkdir(dir, { recursive: true });
+      const targetPath = this.resolveSafeChild(
+        this.crawlPagesDir,
+        validated.runId,
+        'accessibility.json',
+      );
+      await this.writeJsonAtomic(targetPath, validated);
+    });
+  }
+
+  async getAccessibilityReport(runId: string): Promise<AccessibilityRunPayload | null> {
+    assertSafeUuid(runId, 'runId');
+    await this.ensureDirectories();
+    const targetPath = this.resolveSafeChild(this.crawlPagesDir, runId, 'accessibility.json');
+    if (!existsSync(targetPath)) {
+      return null;
+    }
+    const raw = await readFile(targetPath, 'utf8');
+    return AccessibilityRunPayloadSchema.parse(JSON.parse(raw));
   }
 
   async saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata> {
