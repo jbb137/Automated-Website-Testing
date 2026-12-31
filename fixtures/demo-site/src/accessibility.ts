@@ -313,6 +313,52 @@ export function createAccessibilityFixtureHandler(): {
       return true;
     }
 
+    // ─── Phase 3B.1 Iframes Regression Fixture ───
+    if (pathname === '/a11y/assets/iframe-faulty.html') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>Embedded Product Card</title><style>${BASE_CSS}</style></head>
+<body>
+  <p>Embedded same-origin product preview with an intentional missing alt defect.</p>
+  <img id="iframe-missing-alt" src="/a11y/assets/product.svg" width="80" height="48" />
+</body>
+</html>`,
+        method,
+      );
+      return true;
+    }
+
+    if (pathname === '/a11y/iframes' || pathname === '/a11y/iframes/') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Iframes Accessibility Regression — Phase 3B.1</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <style>${BASE_CSS}</style>
+</head>
+<body>
+  <main>
+    <h1>Iframes Accessibility Regression Fixture</h1>
+    <p>Contains empty auxiliary about:blank iframes (must be skipped cleanly without document-title or html-has-lang false positives) plus a meaningful same-origin iframe containing a genuine image-alt violation.</p>
+    <iframe id="empty-aux-1" title="Empty auxiliary helper 1" src="about:blank" width="0" height="0" style="display:none"></iframe>
+    <iframe id="empty-aux-2" title="Empty auxiliary helper 2" width="120" height="40"></iframe>
+    <iframe id="meaningful-card" title="Embedded product preview" src="/a11y/assets/iframe-faulty.html" width="420" height="160"></iframe>
+    <iframe id="sandboxed-frame" title="Sandboxed widget" sandbox="" srcdoc="<p>Sandboxed content</p>" width="260" height="60"></iframe>
+  </main>
+</body>
+</html>`,
+        method,
+      );
+      return true;
+    }
+
     sendHtml(
       res,
       404,

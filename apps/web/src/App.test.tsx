@@ -143,6 +143,10 @@ const FAULTY_RUN: RunRecord = {
   findingGroupCounts: null,
   accessibilityConfig: null,
   accessibilitySummary: null,
+  responsiveConfig: null,
+  responsiveSummary: null,
+  overallOutcome: 'issues_found',
+  moduleOutcomes: null,
   moduleResults: [],
   severityCounts: { critical: 0, high: 0, medium: 2, low: 0, info: 0 },
   artifacts: [
@@ -292,7 +296,7 @@ describe('SiteLens QA Dashboard (App)', () => {
 
     expect(await screen.findByText('Issues Found')).toBeInTheDocument();
     expect(screen.getByText('Configured Checks Completed')).toBeInTheDocument();
-    expect(screen.getByText('Detected Website Issues')).toBeInTheDocument();
+    expect(screen.getByText('Core Diagnostic Issues')).toBeInTheDocument();
     expect(screen.getByText('Browser console error logged')).toBeInTheDocument();
     expect(screen.getByText('HTTP 404 error on image resource')).toBeInTheDocument();
     expect(screen.getByAltText(/Harborline Apparel — Faulty Demo/i)).toBeInTheDocument();
@@ -672,14 +676,21 @@ describe('SiteLens QA Dashboard (App)', () => {
       screen.getByRole('radio', { name: /Mixed Diagnostic & A11y Demo \(Fixture E\)/i }),
     ).toBeInTheDocument();
 
-    // Run History shows muted "No A11y" pill for legacy run (never "0 violations")
+    // Run History shows muted "No A11y" and "No Resp" pills for legacy run (never "0")
     await user.click(screen.getByRole('button', { name: /Run History/i }));
     expect(await screen.findByText('No A11y')).toBeInTheDocument();
+    expect(screen.getByText('No Resp')).toBeInTheDocument();
 
     // Dedicated Accessibility route lists Fixture C as well and renders honest empty state
     await user.click(screen.getByRole('button', { name: /^Accessibility$/i }));
     expect(await screen.findByText('Accessibility Analysis')).toBeInTheDocument();
     expect(screen.getByText(/Multi-Page Accessibility Site \(Fixture C\)/i)).toBeInTheDocument();
     expect(screen.getByText('No accessibility scan selected yet')).toBeInTheDocument();
+
+    // Dedicated Responsive route lists Fixture E and renders honest empty state
+    await user.click(screen.getByRole('button', { name: /^Responsive$/i }));
+    expect(await screen.findByText(/Responsive & Multi-Viewport Analysis/i)).toBeInTheDocument();
+    expect(screen.getByText(/Multi-Page Responsive Site \(Fixture E\)/i)).toBeInTheDocument();
+    expect(screen.getByText('No responsive scan selected yet')).toBeInTheDocument();
   });
 });

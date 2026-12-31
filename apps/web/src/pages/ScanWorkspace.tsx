@@ -6,6 +6,7 @@ import type {
   DemoTarget,
   DemoTargetId,
   MultiPageFixtureId,
+  ResponsiveConfig,
   RunRecord,
   ScanLimitsSnapshot,
 } from '@sitelens/shared';
@@ -13,6 +14,7 @@ import { AccessibilityResultsView } from '../components/AccessibilityResultsView
 import { CrawlProgressPanel } from '../components/CrawlProgressPanel.js';
 import { CrawlResultsView } from '../components/CrawlResultsView.js';
 import { FindingsList } from '../components/FindingsList.js';
+import { ResponsiveResultsView } from '../components/ResponsiveResultsView.js';
 import { ResultsOverview } from '../components/ResultsOverview.js';
 import { RunStatusBanner } from '../components/RunStatusBanner.js';
 import { ScanLauncher, type CrawlSourceMode, type ScanMode } from '../components/ScanLauncher.js';
@@ -36,6 +38,8 @@ interface ScanWorkspaceProps {
   onCrawlConfigChange: (config: CrawlConfig) => void;
   accessibilityConfig: AccessibilityConfig;
   onAccessibilityConfigChange: (config: AccessibilityConfig) => void;
+  responsiveConfig: ResponsiveConfig;
+  onResponsiveConfigChange: (config: ResponsiveConfig) => void;
   externalScanEnabled: boolean;
   siteCrawlEnabled: boolean;
   externalScanLimits: ScanLimitsSnapshot | null;
@@ -73,6 +77,8 @@ export function ScanWorkspace({
   onCrawlConfigChange,
   accessibilityConfig,
   onAccessibilityConfigChange,
+  responsiveConfig,
+  onResponsiveConfigChange,
   externalScanEnabled,
   siteCrawlEnabled,
   externalScanLimits,
@@ -91,15 +97,19 @@ export function ScanWorkspace({
   onOpenRunById,
   loadingTargets,
 }: ScanWorkspaceProps) {
-  const [singlePageTab, setSinglePageTab] = useState<'diagnostics' | 'accessibility'>(
-    'diagnostics',
-  );
+  const [singlePageTab, setSinglePageTab] = useState<
+    'diagnostics' | 'accessibility' | 'responsive'
+  >('diagnostics');
   const screenshotArtifact =
     activeRun?.artifacts.find((artifact) => artifact.kind === 'screenshot') ?? null;
   const hasA11yResults =
     activeRun?.accessibilitySummary !== null &&
     activeRun?.accessibilitySummary !== undefined &&
     activeRun.accessibilitySummary.status !== 'not_run';
+  const hasRespResults =
+    activeRun?.responsiveSummary !== null &&
+    activeRun?.responsiveSummary !== undefined &&
+    activeRun.responsiveSummary.status !== 'not_run';
 
   return (
     <div className="space-y-5">
@@ -155,6 +165,8 @@ export function ScanWorkspace({
           onCrawlConfigChange={onCrawlConfigChange}
           accessibilityConfig={accessibilityConfig}
           onAccessibilityConfigChange={onAccessibilityConfigChange}
+          responsiveConfig={responsiveConfig}
+          onResponsiveConfigChange={onResponsiveConfigChange}
           externalScanEnabled={externalScanEnabled}
           siteCrawlEnabled={siteCrawlEnabled}
           externalScanLimits={externalScanLimits}
@@ -205,7 +217,7 @@ export function ScanWorkspace({
             onCancel={isScanning ? onCancelScan : undefined}
             isCancelling={isCancelling}
           />
-          {hasA11yResults && (
+          {(hasA11yResults || hasRespResults) && (
             <div
               role="tablist"
               aria-label="Single-page results view"
@@ -224,24 +236,48 @@ export function ScanWorkspace({
               >
                 Diagnostics &amp; Evidence
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={singlePageTab === 'accessibility'}
-                onClick={() => setSinglePageTab('accessibility')}
-                className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${
-                  singlePageTab === 'accessibility'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                Accessibility ({activeRun.accessibilitySummary?.uniqueViolationRuleGroups ?? 0} rule
-                {(activeRun.accessibilitySummary?.uniqueViolationRuleGroups ?? 0) === 1 ? '' : 's'})
-              </button>
+              {hasA11yResults && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={singlePageTab === 'accessibility'}
+                  onClick={() => setSinglePageTab('accessibility')}
+                  className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                    singlePageTab === 'accessibility'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  Accessibility ({activeRun.accessibilitySummary?.uniqueViolationRuleGroups ?? 0}{' '}
+                  rule
+                  {(activeRun.accessibilitySummary?.uniqueViolationRuleGroups ?? 0) === 1
+                    ? ''
+                    : 's'}
+                  )
+                </button>
+              )}
+              {hasRespResults && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={singlePageTab === 'responsive'}
+                  onClick={() => setSinglePageTab('responsive')}
+                  className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                    singlePageTab === 'responsive'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  Responsive ({activeRun.responsiveSummary?.uniqueDetectedIssueGroups ?? 0} issue
+                  {(activeRun.responsiveSummary?.uniqueDetectedIssueGroups ?? 0) === 1 ? '' : 's'})
+                </button>
+              )}
             </div>
           )}
           {hasA11yResults && singlePageTab === 'accessibility' ? (
             <AccessibilityResultsView run={activeRun} isRunning={isScanning} />
+          ) : hasRespResults && singlePageTab === 'responsive' ? (
+            <ResponsiveResultsView run={activeRun} isRunning={isScanning} />
           ) : (
             <>
               <ResultsOverview run={activeRun} />

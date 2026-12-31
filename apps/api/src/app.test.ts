@@ -57,7 +57,7 @@ describe('@sitelens/api integration', () => {
     expect(health.body.activeRunId).toBeNull();
 
     const targets = await request(app).get('/api/targets').expect(200);
-    expect(targets.body.targets).toHaveLength(6);
+    expect(targets.body.targets).toHaveLength(12);
     expect(targets.body.targets.map((t: { id: string }) => t.id)).toEqual([
       'healthy-demo',
       'faulty-demo',
@@ -65,6 +65,12 @@ describe('@sitelens/api integration', () => {
       'a11y-faulty-demo',
       'a11y-ambiguous-demo',
       'a11y-mixed-demo',
+      'a11y-iframes-demo',
+      'responsive-healthy-demo',
+      'responsive-faulty-demo',
+      'responsive-meta-demo',
+      'responsive-ambiguous-demo',
+      'responsive-mixed-demo',
     ]);
   });
 
@@ -624,6 +630,87 @@ describe('@sitelens/api integration', () => {
       crawlA11y.body.groups as Array<{ ruleId: string; affectedPageCount: number }>
     ).find((g) => g.ruleId === 'link-name');
     expect(sharedLink?.affectedPageCount).toBe(3);
+
+    await runService.waitForIdle();
+  });
+
+  it('runs Phase 3B.1 responsive demo & crawl fixtures, serves filtered report and viewport PNG artifacts', async () => {
+    const respDir = join(tempDataDir, 'resp-api-flow');
+    const config = loadApiConfig({
+      demoSiteOrigin: demoSite.origin,
+      dataDir: respDir,
+    });
+    const { app, runService } = createApiApp(config);
+
+    // 1. Single-page faulty responsive fixture
+    const startFaulty = await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'demo',
+        targetId: 'responsive-faulty-demo',
+        responsive: {
+          enabled: true,
+          profiles: ['desktop', 'tablet', 'mobile'],
+          captureScreenshots: true,
+        },
+      })
+      .expect(202);
+    const done = await pollUntilTerminal(app, startFaulty.body.id);
+    expect(done.executionStatus).toBe('completed');
+    expect(done.overallOutcome).toBe('issues_found');
+    expect(done.responsiveSummary?.completedCombinations).toBe(3);
+
+    const full = await request(app).get(`/api/runs/${done.id}/responsive`).expect(200);
+    expect(full.body.groups.length).toBeGreaterThanOrEqual(2);
+
+    const filtered = await request(app)
+      .get(`/api/runs/${done.id}/responsive?checkId=horizontal_overflow&viewport=mobile`)
+      .expect(200);
+    expect(filtered.body.groups.length).toBeGreaterThanOrEqual(1);
+
+    const mobileShotUrl = (
+      full.body.cells as Array<{ profile: { id: string }; screenshotUrl: string | null }>
+    ).find((c) => c.profile.id === 'mobile')?.screenshotUrl;
+    expect(mobileShotUrl).toBeTruthy();
+    const shotRes = await request(app)
+      .get(mobileShotUrl!)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect(shotRes.headers['content-type']).toBe('image/png');
+    expect(shotRes.headers['x-content-type-options']).toBe('nosniff');
+    expect((shotRes.body as Buffer).subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
+
+    // Path traversal guard
+    await request(app).get('/api/runs/..%2Fsecret/responsive').expect(400);
+
+    // 2. Multi-page responsive fixture crawl (Fixture E)
+    const startCrawl = await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'crawl',
+        fixtureId: 'responsive-multipage-demo',
+        config: {
+          preset: 'quick',
+          maxPages: 10,
+          maxDepth: 2,
+          checkBrokenLinks: false,
+          captureScreenshots: true,
+        },
+        responsive: {
+          enabled: true,
+          profiles: ['desktop', 'mobile'],
+          captureScreenshots: true,
+        },
+      })
+      .expect(202);
+    const crawlDone = await pollUntilTerminal(app, startCrawl.body.id);
+    expect(crawlDone.executionStatus).toBe('completed');
+    expect(crawlDone.responsiveSummary?.completedCombinations).toBe(6);
 
     await runService.waitForIdle();
   });

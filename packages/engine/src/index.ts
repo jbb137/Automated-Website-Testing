@@ -120,3 +120,22 @@ export {
   normalizeSelectorForSubgroup,
   sanitizeHtmlExcerpt,
 } from './accessibility/mapper.js';
+export {
+  buildResponsiveFingerprint,
+  buildResponsiveOccurrence,
+  buildResponsiveRunPayload,
+  collectResponsivePageAnalysis,
+  inspectLivePageResponsive,
+  isExactPrimaryDesktopMatch,
+  makeUnattemptedCell,
+  normalizeResponsiveSelector,
+  responsiveSummaryToModuleResult,
+  runSecondaryViewportInspection,
+  type InspectLivePageResponsiveInput,
+  type InspectResponsiveOutput,
+  type RawResponsiveObservation,
+  type ResponsiveCellBundle,
+  type ResponsivePageCheckResult,
+  type ResponsiveScreenshotBudget,
+  type RunSecondaryViewportInput,
+} from './responsive/index.js';

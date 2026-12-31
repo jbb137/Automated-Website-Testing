@@ -58,13 +58,18 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 - WCAG 2.0/2.1/2.2 A/AA rule profile + optional `best-practice` extension (separate from WCAG violation totals), honest compliance wording, and `MANUAL_REVIEW_CHECKLIST`.
 - Non-invasive read-only element crop screenshots (`10`/page, `25`/crawl, `25 MB` cap), cross-page rule grouping, Fixtures A–E, active **Accessibility** sidebar module, and `npm run benchmark:a11y` (19 scenarios + overhead checks).
 
-## Phase 3B+ — SQLite Persistence, Projects & Expanded Check Modules _(Next)_
+## Phase 3B.1 — Responsive Testing & Multi-Viewport Analysis (Chromium) _(Current)_
 
+- Phase 3A accuracy fixes: empty/loading/sandboxed iframe guards, distinct frame identity evidence (`/a11y/iframes`), unified multi-module scan outcomes (`overallOutcome`, `moduleOutcomes`, `"Core Diagnostic Issues"`).
+- Chromium-only multi-viewport presets (`desktop` `1280×720`, `tablet` `768×1024`, `mobile` `390×844`, optional `small_mobile` `320×568`, custom viewport, max `4`/scan) with baseline-first crawl scheduling sharing `guard-proxy`, `CrawlBudget`, and `25 MB` screenshot cap.
+- Deterministic DOM/geometry checks (`horizontal_overflow`, `oversized_element`, `unbroken_text_overflow`, `fixed_control_overflow`, `clipped_content`, `potential_overlap`, `viewport_meta`), Fixtures A–F, active **Responsive** sidebar module with toggleable SVG overlays, and `npm run benchmark:responsive` (`21/21` + 4-way overhead + 1-vs-3 viewport comparisons).
+
+## Phase 3B.2+ — Cross-Browser, SQLite Persistence, Projects & Performance _(Next)_
+
+- Cross-browser testing support (Chromium, Firefox, WebKit) reusing Phase 3B.1 responsive contracts.
 - Swap `JsonRunRepository` for SQLite behind `RunRepository` (preserving zero-cost local execution).
 - Saved Projects and reusable scan configurations.
 - Core Web Vitals & basic performance timing metrics (`TTFB`, `LCP`, `CLS`, page weight).
-- Responsive viewport testing (mobile, tablet, desktop) with per-viewport screenshots.
-- Cross-browser testing support (Chromium, Firefox, WebKit).
 
 ## Phase 4 — Evidence, Journeys, Visual Regression & Client Reports
 

@@ -4,6 +4,7 @@ import type {
   CrawlGroupsPayload,
   CrawlLinksPayload,
   CrawlPageRecord,
+  ResponsiveRunPayload,
   RunRecord,
   RunSummary,
 } from '@sitelens/shared';
@@ -31,6 +32,8 @@ export interface RunRepository {
   getCrawlGroups(runId: string): Promise<CrawlGroupsPayload | null>;
   saveAccessibilityReport(payload: AccessibilityRunPayload): Promise<void>;
   getAccessibilityReport(runId: string): Promise<AccessibilityRunPayload | null>;
+  saveResponsiveReport(payload: ResponsiveRunPayload): Promise<void>;
+  getResponsiveReport(runId: string): Promise<ResponsiveRunPayload | null>;
   saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata>;
   resolveArtifactFilePath(runId: string, artifactId: string): Promise<string | null>;
 }

@@ -47,7 +47,7 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                   <th className="px-4 py-3">Target</th>
                   <th className="px-3 py-3">Outcome</th>
                   <th className="px-3 py-3">HTTP</th>
-                  <th className="px-3 py-3">Issues</th>
+                  <th className="px-3 py-3">Core Issues</th>
                   <th className="px-3 py-3">Duration</th>
                   <th className="px-3 py-3">Created</th>
                   <th className="px-4 py-3 text-right">Action</th>
@@ -118,6 +118,36 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                               No A11y
                             </span>
                           )}
+                          {run.responsiveSummary && run.responsiveSummary.status !== 'not_run' ? (
+                            <span
+                              title={`Chromium responsive: ${run.responsiveSummary.coverageLabel}`}
+                              className={`inline-flex whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
+                                run.responsiveSummary.uniqueDetectedIssueGroups > 0
+                                  ? 'bg-rose-50 text-rose-800 ring-rose-200'
+                                  : run.responsiveSummary.status === 'partial' ||
+                                      run.responsiveSummary.status === 'failed' ||
+                                      run.responsiveSummary.uniqueNeedsVerificationGroups > 0
+                                    ? 'bg-amber-50 text-amber-800 ring-amber-200'
+                                    : 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                              }`}
+                            >
+                              Resp:{' '}
+                              {run.responsiveSummary.status === 'failed'
+                                ? 'Unavailable'
+                                : run.responsiveSummary.status === 'cancelled'
+                                  ? 'Cancelled'
+                                  : run.responsiveSummary.status === 'partial'
+                                    ? 'Partial'
+                                    : `${run.responsiveSummary.uniqueDetectedIssueGroups} issue${run.responsiveSummary.uniqueDetectedIssueGroups === 1 ? '' : 's'}`}
+                            </span>
+                          ) : (
+                            <span
+                              title="Responsive testing was not performed on this run"
+                              className="inline-flex whitespace-nowrap rounded-full bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200"
+                            >
+                              No Resp
+                            </span>
+                          )}
                         </div>
                         <div className="max-w-[300px] truncate font-mono text-[11px] text-slate-500">
                           {run.targetUrl}
@@ -136,12 +166,19 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                       </td>
                       <td className="whitespace-nowrap px-3 py-3">
                         <span
-                          className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${badge.className}`}
+                          className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
+                            (run.overallOutcome ?? run.siteOutcome) === 'issues_found' &&
+                            run.siteOutcome === 'passed'
+                              ? 'bg-amber-50 text-amber-900 ring-amber-200'
+                              : badge.className
+                          }`}
                         >
                           {run.siteOutcome === 'passed' &&
-                          run.accessibilitySummary &&
-                          run.accessibilitySummary.uniqueViolationRuleGroups > 0
-                            ? 'Core: Passed'
+                          ((run.accessibilitySummary &&
+                            run.accessibilitySummary.uniqueViolationRuleGroups > 0) ||
+                            (run.responsiveSummary &&
+                              run.responsiveSummary.uniqueDetectedIssueGroups > 0))
+                            ? 'Issues Found'
                             : badge.label}
                         </span>
                       </td>

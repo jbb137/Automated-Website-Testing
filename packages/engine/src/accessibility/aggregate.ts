@@ -65,13 +65,17 @@ export function buildAccessibilityRunPayload(
   let anyPartial = false;
   let anyFailed = false;
   let crossOriginFramesSkipped = 0;
-  let inapplicableFramesSkipped = 0;
+  let inaccessibleFramesSkipped = 0;
+  let emptyFramesSkipped = 0;
+  let loadingFramesSkipped = 0;
   let elementScreenshotsCaptured = 0;
 
   for (const bundle of pageBundles) {
     const r = bundle.report;
     crossOriginFramesSkipped += r.crossOriginFramesSkipped;
-    inapplicableFramesSkipped += r.inaccessibleFramesSkipped;
+    inaccessibleFramesSkipped += r.inaccessibleFramesSkipped;
+    emptyFramesSkipped += r.emptyFramesSkipped ?? 0;
+    loadingFramesSkipped += r.loadingFramesSkipped ?? 0;
     elementScreenshotsCaptured += r.elementScreenshotsCaptured;
     for (const lim of r.limitations) allLimitations.add(lim);
 
@@ -142,7 +146,11 @@ export function buildAccessibilityRunPayload(
           entry.group.elementsTruncated = true;
         }
 
-        const normSel = normalizeSelectorForSubgroup(el.selector);
+        const rawKey =
+          el.frameContext === 'iframe_same_origin' && (el.frameSelector || el.frameIndex !== null)
+            ? `${el.frameSelector ?? `iframe[${el.frameIndex}]`} -> ${el.selector}`
+            : el.selector;
+        const normSel = normalizeSelectorForSubgroup(rawKey);
         const existingSub = entry.subgroupMap.get(normSel);
         if (existingSub) {
           existingSub.occurrenceCount += 1;
@@ -193,7 +201,8 @@ export function buildAccessibilityRunPayload(
     anyPartial ||
     anyFailed ||
     crossOriginFramesSkipped > 0 ||
-    inapplicableFramesSkipped > 0
+    inaccessibleFramesSkipped > 0 ||
+    loadingFramesSkipped > 0
   ) {
     status = 'partial';
   } else {
@@ -211,7 +220,9 @@ export function buildAccessibilityRunPayload(
   // Inapplicable rules never count as passed requirements!
   summary.inapplicableRuleCount = allInapplicable.size;
   summary.crossOriginFramesSkipped = crossOriginFramesSkipped;
-  summary.inaccessibleFramesSkipped = inapplicableFramesSkipped;
+  summary.inaccessibleFramesSkipped = inaccessibleFramesSkipped;
+  summary.emptyFramesSkipped = emptyFramesSkipped;
+  summary.loadingFramesSkipped = loadingFramesSkipped;
   summary.elementScreenshotsCaptured = elementScreenshotsCaptured;
   summary.limitations = Array.from(allLimitations);
 

@@ -7,6 +7,7 @@ import {
   CrawlGroupsPayloadSchema,
   CrawlLinksPayloadSchema,
   CrawlPageRecordSchema,
+  ResponsiveRunPayloadSchema,
   RunRecordSchema,
   UuidSchema,
   toRunSummary,
@@ -15,6 +16,7 @@ import {
   type CrawlGroupsPayload,
   type CrawlLinksPayload,
   type CrawlPageRecord,
+  type ResponsiveRunPayload,
   type RunRecord,
   type RunSummary,
 } from '@sitelens/shared';
@@ -268,6 +270,33 @@ export class JsonRunRepository implements RunRepository {
     }
     const raw = await readFile(targetPath, 'utf8');
     return AccessibilityRunPayloadSchema.parse(JSON.parse(raw));
+  }
+
+  async saveResponsiveReport(payload: ResponsiveRunPayload): Promise<void> {
+    assertSafeUuid(payload.runId, 'runId');
+    const validated = ResponsiveRunPayloadSchema.parse(payload);
+    await this.enqueueWrite(`${validated.runId}:responsive`, async () => {
+      await this.ensureDirectories();
+      const dir = this.resolveSafeChild(this.crawlPagesDir, validated.runId);
+      await mkdir(dir, { recursive: true });
+      const targetPath = this.resolveSafeChild(
+        this.crawlPagesDir,
+        validated.runId,
+        'responsive.json',
+      );
+      await this.writeJsonAtomic(targetPath, validated);
+    });
+  }
+
+  async getResponsiveReport(runId: string): Promise<ResponsiveRunPayload | null> {
+    assertSafeUuid(runId, 'runId');
+    await this.ensureDirectories();
+    const targetPath = this.resolveSafeChild(this.crawlPagesDir, runId, 'responsive.json');
+    if (!existsSync(targetPath)) {
+      return null;
+    }
+    const raw = await readFile(targetPath, 'utf8');
+    return ResponsiveRunPayloadSchema.parse(JSON.parse(raw));
   }
 
   async saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata> {

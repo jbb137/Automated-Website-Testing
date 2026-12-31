@@ -5,6 +5,7 @@ import {
   FlaskConical,
   Globe,
   Loader2,
+  MonitorSmartphone,
   Network,
   Play,
   ShieldCheck,
@@ -16,6 +17,8 @@ import {
   EXCLUDED_PATH_MAX_COUNT,
   ExcludedPathSchema,
   MULTI_PAGE_DEMO_TARGET,
+  RESPONSIVE_MULTI_PAGE_DEMO_TARGET,
+  RESPONSIVE_PRESETS,
   validateExternalUrlSyntax,
   type AccessibilityConfig,
   type AccessibilityProfile,
@@ -24,6 +27,8 @@ import {
   type DemoTarget,
   type DemoTargetId,
   type MultiPageFixtureId,
+  type ResponsiveConfig,
+  type ResponsivePresetId,
   type ScanLimitsSnapshot,
 } from '@sitelens/shared';
 
@@ -48,6 +53,8 @@ interface ScanLauncherProps {
   onCrawlConfigChange: (config: CrawlConfig) => void;
   accessibilityConfig: AccessibilityConfig;
   onAccessibilityConfigChange: (config: AccessibilityConfig) => void;
+  responsiveConfig: ResponsiveConfig;
+  onResponsiveConfigChange: (config: ResponsiveConfig) => void;
   externalScanEnabled: boolean;
   siteCrawlEnabled: boolean;
   externalScanLimits: ScanLimitsSnapshot | null;
@@ -81,6 +88,8 @@ export function ScanLauncher({
   onCrawlConfigChange,
   accessibilityConfig,
   onAccessibilityConfigChange,
+  responsiveConfig,
+  onResponsiveConfigChange,
   externalScanEnabled,
   siteCrawlEnabled,
   externalScanLimits,
@@ -257,7 +266,7 @@ export function ScanLauncher({
             aria-label="Demonstration target"
           >
             {targets
-              .filter((t) => !t.isAccessibilityFixture)
+              .filter((t) => !t.isAccessibilityFixture && !t.isResponsiveFixture)
               .map((target) => {
                 const selected = target.id === selectedTargetId;
                 const isHealthy = target.expectedOutcome === 'passed';
@@ -308,7 +317,7 @@ export function ScanLauncher({
               })}
           </div>
 
-          {targets.some((t) => t.isAccessibilityFixture) && (
+          {targets.some((t) => t.isAccessibilityFixture && !t.isResponsiveFixture) && (
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                 <Accessibility className="h-3.5 w-3.5 text-teal-700" />
@@ -320,7 +329,7 @@ export function ScanLauncher({
                 aria-label="Accessibility demonstration target"
               >
                 {targets
-                  .filter((t) => t.isAccessibilityFixture)
+                  .filter((t) => t.isAccessibilityFixture && !t.isResponsiveFixture)
                   .map((target) => {
                     const selected = target.id === selectedTargetId;
                     const isHealthy = target.expectedOutcome === 'passed';
@@ -367,6 +376,82 @@ export function ScanLauncher({
                             }`}
                           >
                             {isHealthy ? 'No A11y Faults' : 'Intentional Faults'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-slate-600">
+                          {target.description}
+                        </p>
+                        <div className="mt-2 w-full truncate border-t border-slate-200/80 pt-1.5 font-mono text-[10px] text-slate-500">
+                          {urlPreview}
+                        </div>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+          {targets.some((t) => t.isResponsiveFixture) && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <MonitorSmartphone className="h-3.5 w-3.5 text-teal-700" />
+                <span>Responsive Demo Fixtures (Phase 3B.1)</span>
+              </div>
+              <div
+                className="grid gap-3 md:grid-cols-2"
+                role="radiogroup"
+                aria-label="Responsive demonstration target"
+              >
+                {targets
+                  .filter((t) => t.isResponsiveFixture)
+                  .map((target) => {
+                    const selected = target.id === selectedTargetId;
+                    const isHealthy = target.expectedOutcome === 'passed';
+                    const urlPreview = demoSiteOrigin
+                      ? `${demoSiteOrigin}${target.path}`
+                      : target.path;
+
+                    return (
+                      <button
+                        key={target.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          onSelectTarget(target.id);
+                          if (!responsiveConfig.enabled) {
+                            onResponsiveConfigChange({ ...responsiveConfig, enabled: true });
+                          }
+                          if (target.isAccessibilityFixture && !accessibilityConfig.enabled) {
+                            onAccessibilityConfigChange({
+                              ...accessibilityConfig,
+                              enabled: true,
+                            });
+                          }
+                        }}
+                        disabled={busy}
+                        className={`group flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
+                          selected
+                            ? 'border-teal-600 bg-teal-50/40 ring-1 ring-teal-600'
+                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                        } disabled:cursor-not-allowed disabled:opacity-75`}
+                      >
+                        <div className="mb-1.5 flex w-full items-center justify-between gap-2">
+                          <span className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                            {isHealthy ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                            )}
+                            {target.name}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ${
+                              isHealthy
+                                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                                : 'bg-amber-50 text-amber-800 ring-amber-200'
+                            }`}
+                          >
+                            {isHealthy ? 'Expected: Clean' : 'Intentional Faults'}
                           </span>
                         </div>
                         <p className="text-[11px] leading-relaxed text-slate-600">
@@ -534,7 +619,11 @@ export function ScanLauncher({
               role="radiogroup"
               aria-label="Crawl fixture"
             >
-              {[MULTI_PAGE_DEMO_TARGET, A11Y_MULTI_PAGE_DEMO_TARGET].map((fixture) => {
+              {[
+                MULTI_PAGE_DEMO_TARGET,
+                A11Y_MULTI_PAGE_DEMO_TARGET,
+                RESPONSIVE_MULTI_PAGE_DEMO_TARGET,
+              ].map((fixture) => {
                 const selected = crawlFixtureId === fixture.id;
                 return (
                   <button
@@ -548,6 +637,12 @@ export function ScanLauncher({
                       if (fixture.isAccessibilityFixture && !accessibilityConfig.enabled) {
                         onAccessibilityConfigChange({
                           ...accessibilityConfig,
+                          enabled: true,
+                        });
+                      }
+                      if (fixture.isResponsiveFixture && !responsiveConfig.enabled) {
+                        onResponsiveConfigChange({
+                          ...responsiveConfig,
                           enabled: true,
                         });
                       }
@@ -837,6 +932,102 @@ export function ScanLauncher({
                 />
                 <span>Capture element screenshots</span>
               </label>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Optional Multi-Viewport Responsive Testing Configuration */}
+      <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+        <div className="flex flex-col gap-3">
+          <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-800">
+            <input
+              type="checkbox"
+              checked={responsiveConfig.enabled}
+              disabled={busy}
+              onChange={(e) =>
+                onResponsiveConfigChange({
+                  ...responsiveConfig,
+                  enabled: e.target.checked,
+                })
+              }
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+            />
+            <span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                <MonitorSmartphone className="h-3.5 w-3.5 text-teal-700" />
+                Include Responsive Analysis (Multi-Viewport Emulation)
+              </span>
+              <span className="mt-0.5 block text-[11px] text-slate-600">
+                Tests emulated Chromium viewport/mobile contexts (not physical iPhones, Android
+                devices, Safari, or real touchscreens). Reuses shared scan request, byte, duration,
+                and screenshot budgets.
+              </span>
+            </span>
+          </label>
+
+          {responsiveConfig.enabled && (
+            <div className="flex flex-wrap items-center gap-2 pl-6 text-xs">
+              {(['desktop', 'tablet', 'mobile', 'small_mobile'] as ResponsivePresetId[]).map(
+                (id) => {
+                  const p = RESPONSIVE_PRESETS[id];
+                  const checked = responsiveConfig.profiles.includes(id);
+                  return (
+                    <label
+                      key={id}
+                      className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 ${
+                        checked
+                          ? 'border-teal-600 bg-teal-50 text-teal-900'
+                          : 'border-slate-300 bg-white text-slate-700'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={busy}
+                        onChange={() => {
+                          if (
+                            checked &&
+                            responsiveConfig.profiles.length === 1 &&
+                            !responsiveConfig.customViewport
+                          ) {
+                            return;
+                          }
+                          const next = checked
+                            ? responsiveConfig.profiles.filter((x) => x !== id)
+                            : [...responsiveConfig.profiles, id];
+                          onResponsiveConfigChange({ ...responsiveConfig, profiles: next });
+                        }}
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+                      />
+                      <span>
+                        {p.id.replace('_', ' ')} ({p.width}×{p.height})
+                      </span>
+                    </label>
+                  );
+                },
+              )}
+              <label className="ml-2 flex cursor-pointer items-center gap-1.5 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={responsiveConfig.captureScreenshots}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onResponsiveConfigChange({
+                      ...responsiveConfig,
+                      captureScreenshots: e.target.checked,
+                    })
+                  }
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+                />
+                <span>Viewport screenshots</span>
+              </label>
+              <span className="text-[11px] text-slate-600">
+                Workload:{' '}
+                {mode === 'crawl'
+                  ? `up to ${crawlConfig.maxPages} × ${responsiveConfig.profiles.length} = ${crawlConfig.maxPages * responsiveConfig.profiles.length} combinations`
+                  : `1 × ${responsiveConfig.profiles.length} profile${responsiveConfig.profiles.length === 1 ? '' : 's'}`}
+              </span>
             </div>
           )}
         </div>

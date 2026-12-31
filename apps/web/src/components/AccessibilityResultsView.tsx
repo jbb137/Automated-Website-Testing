@@ -436,19 +436,25 @@ export function AccessibilityResultsView({
                               </span>
                               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
                                 {el.frameContext === 'iframe_same_origin'
-                                  ? 'Same-origin iframe'
+                                  ? `Same-origin iframe${el.frameSelector ? ` (${el.frameSelector})` : ''}`
                                   : el.frameContext === 'main'
                                     ? 'Main document'
                                     : 'Frame'}
                               </span>
+                              {el.frameTitle && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                  Title: {el.frameTitle}
+                                </span>
+                              )}
                               {el.shadowDom && (
                                 <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] text-indigo-800">
                                   Shadow DOM
                                 </span>
                               )}
                             </div>
-                            <div className="break-all font-mono text-[10px] text-slate-500">
+                            <div className="break-all font-mono text-[10px] text-slate-600">
                               {el.pageUrl}
+                              {el.frameUrl ? ` · Frame: ${el.frameUrl}` : ''}
                             </div>
                             <pre className="overflow-x-auto rounded bg-slate-50 p-2 font-mono text-[10px] text-slate-800">
                               {el.htmlExcerpt}
@@ -618,10 +624,10 @@ export function AccessibilityResultsView({
               ? effectiveSummary.uniqueBestPracticeRuleGroups
               : effectiveSummary.elementScreenshotsCaptured}
           </div>
-          <div className="mt-1 text-[11px] text-slate-500">
+          <div className="mt-1 text-[11px] text-slate-600">
             {hasBestPracticeEnabled
               ? `${effectiveSummary.totalBestPracticeOccurrences} occ · ${effectiveSummary.elementScreenshotsCaptured} element crops`
-              : `${effectiveSummary.crossOriginFramesSkipped} cross-origin · ${effectiveSummary.inaccessibleFramesSkipped} inaccessible frames skipped`}
+              : `${effectiveSummary.crossOriginFramesSkipped} cross-origin · ${effectiveSummary.inaccessibleFramesSkipped} inaccessible · ${effectiveSummary.emptyFramesSkipped ?? 0} empty frames skipped`}
           </div>
         </div>
       </section>

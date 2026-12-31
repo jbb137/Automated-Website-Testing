@@ -28,6 +28,7 @@ import {
 } from '../lib/format.js';
 import { AccessibilityResultsView } from './AccessibilityResultsView.js';
 import { FindingGroupsList } from './FindingGroupsList.js';
+import { ResponsiveResultsView } from './ResponsiveResultsView.js';
 import { FindingsList } from './FindingsList.js';
 import { ScreenshotViewer } from './ScreenshotViewer.js';
 
@@ -36,7 +37,7 @@ interface CrawlResultsViewProps {
   isRunning: boolean;
 }
 
-type CrawlTab = 'pages' | 'links' | 'findings' | 'accessibility';
+type CrawlTab = 'pages' | 'links' | 'findings' | 'accessibility' | 'responsive';
 type PageFilter = 'all' | 'issues' | 'passed' | 'inconclusive' | 'blocked';
 type PageSort = 'order' | 'url' | 'status' | 'issues' | 'duration';
 type LinkFilter =
@@ -274,9 +275,9 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
           <div className="text-xs font-medium text-slate-500">
             {groupCounts
               ? isActivelyRunning
-                ? 'Detected Issue Groups (Provisional)'
-                : 'Unique Detected Issue Groups'
-              : 'Detected Issues'}
+                ? 'Core Diagnostic Issue Groups (Provisional)'
+                : 'Core Diagnostic Issue Groups'
+              : 'Core Diagnostic Issues'}
           </div>
           <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900">
             {displayDetectedGroups}
@@ -444,6 +445,22 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
           >
             Accessibility ({run.accessibilitySummary.uniqueViolationRuleGroups} rule
             {run.accessibilitySummary.uniqueViolationRuleGroups === 1 ? '' : 's'})
+          </button>
+        )}
+        {run.responsiveSummary && run.responsiveSummary.status !== 'not_run' && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'responsive'}
+            onClick={() => setActiveTab('responsive')}
+            className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              activeTab === 'responsive'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            Responsive ({run.responsiveSummary.uniqueDetectedIssueGroups} issue
+            {run.responsiveSummary.uniqueDetectedIssueGroups === 1 ? '' : 's'})
           </button>
         )}
       </div>
@@ -801,6 +818,11 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
       {/* ACCESSIBILITY TAB */}
       {activeTab === 'accessibility' && (
         <AccessibilityResultsView run={run} isRunning={isActivelyRunning} />
+      )}
+
+      {/* RESPONSIVE TAB */}
+      {activeTab === 'responsive' && (
+        <ResponsiveResultsView run={run} isRunning={isActivelyRunning} />
       )}
 
       {/* INDIVIDUAL CRAWLED PAGE DETAIL MODAL */}

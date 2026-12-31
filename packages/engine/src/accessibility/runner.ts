@@ -60,14 +60,115 @@ export interface RunAccessibilityPageOutput {
   bytesUsed: number;
 }
 
-function isSameOriginSafe(candidateUrl: string, basePageUrl: string): boolean {
+function isSameOriginContentFrame(
+  candidateUrl: string,
+  basePageUrl: string,
+): {
+  kind: 'same_origin' | 'cross_origin' | 'blank_auxiliary' | 'srcdoc';
+} {
   try {
+    if (!candidateUrl || candidateUrl === 'about:blank') {
+      return { kind: 'blank_auxiliary' };
+    }
+    if (candidateUrl === 'about:srcdoc') {
+      return { kind: 'srcdoc' };
+    }
     const base = new URL(basePageUrl);
     const cand = new URL(candidateUrl);
-    if (cand.protocol === 'about:' && cand.href === 'about:blank') return true;
-    return cand.origin.toLowerCase() === base.origin.toLowerCase();
+    if (cand.protocol === 'about:' || cand.protocol === 'javascript:') {
+      return { kind: 'blank_auxiliary' };
+    }
+    if (cand.origin.toLowerCase() === base.origin.toLowerCase()) {
+      return { kind: 'same_origin' };
+    }
+    return { kind: 'cross_origin' };
   } catch {
-    return false;
+    return { kind: 'cross_origin' };
+  }
+}
+
+interface FrameProbeResult {
+  classification: 'meaningful' | 'empty_auxiliary' | 'loading';
+  readyState: string;
+  textLength: number;
+  meaningfulElementCount: number;
+  href: string;
+}
+
+async function probeFrameMeaningfulness(frame: Frame): Promise<FrameProbeResult> {
+  return (await frame.evaluate(`(() => {
+    const readyState = document.readyState || 'unknown';
+    const href = String(window.location && window.location.href ? window.location.href : '');
+    const body = document.body;
+    const textLength = body && typeof body.innerText === 'string' ? body.innerText.trim().length : 0;
+    const meaningfulSelector = 'img,svg,video,audio,canvas,input,button,select,textarea,a[href],table,form,h1,h2,h3,h4,h5,h6,p,li,[role]';
+    const meaningfulElementCount = body ? body.querySelectorAll(meaningfulSelector).length : 0;
+    if (readyState === 'loading') {
+      return { classification: 'loading', readyState, textLength, meaningfulElementCount, href };
+    }
+    if (href === 'about:blank' && textLength === 0 && meaningfulElementCount === 0) {
+      return { classification: 'empty_auxiliary', readyState, textLength, meaningfulElementCount, href };
+    }
+    if (textLength === 0 && meaningfulElementCount === 0) {
+      return { classification: 'empty_auxiliary', readyState, textLength, meaningfulElementCount, href };
+    }
+    return { classification: 'meaningful', readyState, textLength, meaningfulElementCount, href };
+  })()`)) as FrameProbeResult;
+}
+
+async function getHostingFrameMeta(
+  frame: Frame,
+  fallbackIndex: number,
+): Promise<{
+  frameSelector: string;
+  frameTitle: string | null;
+  hiddenFrame: boolean;
+  sandboxBlocksScripts: boolean;
+}> {
+  try {
+    const handle = await frame.frameElement();
+    try {
+      const [id, name, title, ariaHidden, hiddenAttr, sandboxAttr, visible, box] =
+        await Promise.all([
+          handle.getAttribute('id'),
+          handle.getAttribute('name'),
+          handle.getAttribute('title'),
+          handle.getAttribute('aria-hidden'),
+          handle.getAttribute('hidden'),
+          handle.getAttribute('sandbox'),
+          handle.isVisible().catch(() => true),
+          handle.boundingBox().catch(() => null),
+        ]);
+      let selector = 'iframe';
+      if (id) {
+        selector += `#${id}`;
+      } else if (name) {
+        selector += `[name="${name.replace(/"/g, '\\"')}"]`;
+      } else {
+        selector += `:nth-of-type(${fallbackIndex + 1})`;
+      }
+      const zeroSize = box !== null && box.width <= 1 && box.height <= 1;
+      const hiddenFrame = ariaHidden === 'true' || hiddenAttr !== null || !visible || zeroSize;
+      const sandboxBlocksScripts =
+        sandboxAttr !== null &&
+        (!sandboxAttr.toLowerCase().includes('allow-scripts') ||
+          !sandboxAttr.toLowerCase().includes('allow-same-origin'));
+      return {
+        frameSelector: selector,
+        frameTitle: title || null,
+        hiddenFrame,
+        sandboxBlocksScripts,
+      };
+    } finally {
+      await handle.dispose().catch(() => undefined);
+    }
+  } catch {
+    return {
+      frameSelector: `iframe[${fallbackIndex}]`,
+      frameTitle: null,
+      hiddenFrame: false,
+      sandboxBlocksScripts: false,
+    };
   }
 }
 
@@ -117,6 +218,8 @@ export async function runAccessibilityCheckOnPage(
           sameOriginFramesAnalyzed: 0,
           crossOriginFramesSkipped: 0,
           inaccessibleFramesSkipped: 0,
+          emptyFramesSkipped: 0,
+          loadingFramesSkipped: 0,
           elementScreenshotsCaptured: 0,
           limitations: [],
           skipReason: input.skipReason ?? 'Page was not eligible for accessibility inspection.',
@@ -149,6 +252,8 @@ export async function runAccessibilityCheckOnPage(
           sameOriginFramesAnalyzed: 0,
           crossOriginFramesSkipped: 0,
           inaccessibleFramesSkipped: 0,
+          emptyFramesSkipped: 0,
+          loadingFramesSkipped: 0,
           elementScreenshotsCaptured: 0,
           limitations: ['Accessibility analysis was cancelled before execution.'],
           skipReason: 'Cancelled',
@@ -184,6 +289,8 @@ export async function runAccessibilityCheckOnPage(
   let sameOriginFramesAnalyzed = 0;
   let crossOriginFramesSkipped = 0;
   let inaccessibleFramesSkipped = 0;
+  let emptyFramesSkipped = 0;
+  let loadingFramesSkipped = 0;
   const allFindings: MappedRuleFinding[] = [];
   const passedRuleIds = new Set<string>();
   const inapplicableRuleIds = new Set<string>();
@@ -203,23 +310,67 @@ export async function runAccessibilityCheckOnPage(
       for (const r of mainResults.passes) passedRuleIds.add(r.id);
       for (const r of mainResults.inapplicable) inapplicableRuleIds.add(r.id);
 
-      // Inspect same-origin accessible child frames only; never probe cross-origin frames or open popups.
+      // Inspect meaningful, accessible same-origin child frames only; skip empty/loading auxiliary frames & cross-origin frames safely.
       const childFrames = input.page.frames().filter((f) => f !== input.page.mainFrame());
-      for (const frame of childFrames) {
+      for (let i = 0; i < childFrames.length; i += 1) {
+        const frame = childFrames[i]!;
         if (input.abortSignal?.aborted) break;
         const frameUrl = frame.url();
-        if (!isSameOriginSafe(frameUrl, input.pageUrl)) {
+        const originKind = isSameOriginContentFrame(frameUrl, input.pageUrl);
+        if (originKind.kind === 'cross_origin') {
           crossOriginFramesSkipped += 1;
           continue;
         }
+        const hostMeta = await getHostingFrameMeta(frame, i);
+        // Sandboxed iframes without allow-scripts/allow-same-origin cannot be probed safely (avoids hanging evaluate).
+        if (hostMeta.sandboxBlocksScripts) {
+          inaccessibleFramesSkipped += 1;
+          continue;
+        }
+        // Auxiliary hidden or blank about:blank frames are skipped before running standalone document rules.
+        if (originKind.kind === 'blank_auxiliary') {
+          try {
+            const probe = await probeFrameMeaningfulness(frame);
+            if (probe.classification === 'empty_auxiliary' || hostMeta.hiddenFrame) {
+              emptyFramesSkipped += 1;
+              continue;
+            }
+            if (probe.classification === 'loading') {
+              loadingFramesSkipped += 1;
+              continue;
+            }
+          } catch {
+            emptyFramesSkipped += 1;
+            continue;
+          }
+        }
         try {
+          const probe = await probeFrameMeaningfulness(frame);
+          if (probe.classification === 'loading') {
+            loadingFramesSkipped += 1;
+            continue;
+          }
+          if (probe.classification === 'empty_auxiliary' || hostMeta.hiddenFrame) {
+            emptyFramesSkipped += 1;
+            continue;
+          }
           const frameRes = await runAxeInFrame(frame, axeSource, runOptions);
           sameOriginFramesAnalyzed += 1;
+          const frameIdentity = {
+            frameUrl: originKind.kind === 'srcdoc' ? 'about:srcdoc' : frameUrl,
+            frameSelector: hostMeta.frameSelector,
+            frameIndex: i,
+            frameTitle: hostMeta.frameTitle,
+          };
           for (const r of frameRes.violations) {
-            allFindings.push(mapAxeRuleResult(r, 'violation', redactedUrl, 'iframe_same_origin'));
+            allFindings.push(
+              mapAxeRuleResult(r, 'violation', redactedUrl, 'iframe_same_origin', frameIdentity),
+            );
           }
           for (const r of frameRes.incomplete) {
-            allFindings.push(mapAxeRuleResult(r, 'incomplete', redactedUrl, 'iframe_same_origin'));
+            allFindings.push(
+              mapAxeRuleResult(r, 'incomplete', redactedUrl, 'iframe_same_origin', frameIdentity),
+            );
           }
           for (const r of frameRes.passes) passedRuleIds.add(r.id);
           for (const r of frameRes.inapplicable) inapplicableRuleIds.add(r.id);
@@ -275,6 +426,8 @@ export async function runAccessibilityCheckOnPage(
           sameOriginFramesAnalyzed,
           crossOriginFramesSkipped,
           inaccessibleFramesSkipped,
+          emptyFramesSkipped,
+          loadingFramesSkipped,
           elementScreenshotsCaptured: 0,
           limitations: [...limitations, message.slice(0, 400)],
           skipReason: null,
@@ -294,6 +447,16 @@ export async function runAccessibilityCheckOnPage(
     }
   }
 
+  if (emptyFramesSkipped > 0) {
+    limitations.push(
+      `Skipped ${emptyFramesSkipped} empty or hidden auxiliary iframe(s) (no meaningful content) before running document-level rules.`,
+    );
+  }
+  if (loadingFramesSkipped > 0) {
+    limitations.push(
+      `Skipped ${loadingFramesSkipped} iframe(s) still loading when analysis ran; manual review recommended if those frames render content later.`,
+    );
+  }
   if (crossOriginFramesSkipped > 0) {
     limitations.push(
       `Skipped ${crossOriginFramesSkipped} cross-origin iframe(s) to preserve network and popup safety boundaries.`,
@@ -346,7 +509,10 @@ export async function runAccessibilityCheckOnPage(
   }
 
   const pageStatus: AccessibilityPageReport['status'] =
-    input.partialRenderWarning || crossOriginFramesSkipped > 0 || inaccessibleFramesSkipped > 0
+    input.partialRenderWarning ||
+    crossOriginFramesSkipped > 0 ||
+    inaccessibleFramesSkipped > 0 ||
+    loadingFramesSkipped > 0
       ? 'partial'
       : 'completed';
 
@@ -367,6 +533,8 @@ export async function runAccessibilityCheckOnPage(
         sameOriginFramesAnalyzed,
         crossOriginFramesSkipped,
         inaccessibleFramesSkipped,
+        emptyFramesSkipped,
+        loadingFramesSkipped,
         elementScreenshotsCaptured: capturedCount,
         limitations,
         skipReason: null,

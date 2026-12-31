@@ -5,6 +5,7 @@ import {
   CrawlLinksPayloadSchema,
   CrawlPageRecordSchema,
   HealthResponseSchema,
+  ResponsiveRunPayloadSchema,
   RunListResponseSchema,
   RunRecordSchema,
   TargetsResponseSchema,
@@ -18,6 +19,8 @@ import {
   type DemoTargetId,
   type HealthResponse,
   type MultiPageFixtureId,
+  type ResponsiveConfig,
+  type ResponsiveRunPayload,
   type RunRecord,
   type RunSummary,
 } from '@sitelens/shared';
@@ -106,6 +109,7 @@ export async function fetchRun(runId: string): Promise<RunRecord> {
 export async function createDemoRun(
   targetId: DemoTargetId,
   accessibility?: AccessibilityConfig,
+  responsive?: ResponsiveConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -113,6 +117,7 @@ export async function createDemoRun(
       mode: 'demo',
       targetId,
       ...(accessibility ? { accessibility } : {}),
+      ...(responsive ? { responsive } : {}),
     }),
   });
 }
@@ -121,6 +126,7 @@ export async function createExternalUrlRun(
   url: string,
   authorized: true,
   accessibility?: AccessibilityConfig,
+  responsive?: ResponsiveConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -129,6 +135,7 @@ export async function createExternalUrlRun(
       url,
       authorized,
       ...(accessibility ? { accessibility } : {}),
+      ...(responsive ? { responsive } : {}),
     }),
   });
 }
@@ -138,6 +145,7 @@ export async function createCrawlExternalRun(
   authorized: true,
   config: CrawlConfig,
   accessibility?: AccessibilityConfig,
+  responsive?: ResponsiveConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -147,6 +155,7 @@ export async function createCrawlExternalRun(
       authorized,
       config,
       ...(accessibility ? { accessibility } : {}),
+      ...(responsive ? { responsive } : {}),
     }),
   });
 }
@@ -155,6 +164,7 @@ export async function createCrawlFixtureRun(
   fixtureId: MultiPageFixtureId,
   config: CrawlConfig,
   accessibility?: AccessibilityConfig,
+  responsive?: ResponsiveConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -163,8 +173,36 @@ export async function createCrawlFixtureRun(
       fixtureId,
       config,
       ...(accessibility ? { accessibility } : {}),
+      ...(responsive ? { responsive } : {}),
     }),
   });
+}
+
+export async function fetchResponsiveReport(
+  runId: string,
+  filters: {
+    viewport?: string;
+    severity?: string;
+    classification?: string;
+    checkId?: string;
+    page?: string;
+    q?: string;
+  } = {},
+): Promise<ResponsiveRunPayload> {
+  const params = new URLSearchParams();
+  if (filters.viewport && filters.viewport !== 'all') params.set('viewport', filters.viewport);
+  if (filters.severity && filters.severity !== 'all') params.set('severity', filters.severity);
+  if (filters.classification && filters.classification !== 'all') {
+    params.set('classification', filters.classification);
+  }
+  if (filters.checkId && filters.checkId !== 'all') params.set('checkId', filters.checkId);
+  if (filters.page && filters.page !== 'all') params.set('page', filters.page);
+  if (filters.q) params.set('q', filters.q);
+  const query = params.toString();
+  return requestJson(
+    `/api/runs/${encodeURIComponent(runId)}/responsive${query ? `?${query}` : ''}`,
+    ResponsiveRunPayloadSchema,
+  );
 }
 
 export async function fetchAccessibilityReport(

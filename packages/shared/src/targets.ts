@@ -9,6 +9,12 @@ export const DemoTargetIdSchema = z.enum([
   'a11y-faulty-demo',
   'a11y-ambiguous-demo',
   'a11y-mixed-demo',
+  'a11y-iframes-demo',
+  'responsive-healthy-demo',
+  'responsive-faulty-demo',
+  'responsive-meta-demo',
+  'responsive-ambiguous-demo',
+  'responsive-mixed-demo',
 ]);
 export type DemoTargetId = z.infer<typeof DemoTargetIdSchema>;
 
@@ -21,6 +27,7 @@ export const DemoTargetSchema = z.object({
   expectedFindingsSummary: z.string().min(1),
   isControlledFixture: z.literal(true),
   isAccessibilityFixture: z.boolean().optional(),
+  isResponsiveFixture: z.boolean().optional(),
 });
 
 export type DemoTarget = z.infer<typeof DemoTargetSchema>;
@@ -95,9 +102,86 @@ export const DEMO_TARGETS: readonly DemoTarget[] = [
     isControlledFixture: true,
     isAccessibilityFixture: true,
   },
+  {
+    id: 'a11y-iframes-demo',
+    name: 'Accessibility Iframes Regression (Phase 3B.1)',
+    description:
+      'Healthy main document containing empty auxiliary about:blank iframes plus a meaningful same-origin content iframe with an intentional image-alt violation.',
+    path: '/a11y/iframes',
+    expectedOutcome: 'issues_found',
+    expectedFindingsSummary:
+      'Empty auxiliary frames skipped transparently; real defect inside meaningful same-origin iframe still detected with distinct frame identity.',
+    isControlledFixture: true,
+    isAccessibilityFixture: true,
+  },
+  {
+    id: 'responsive-healthy-demo',
+    name: 'Healthy Responsive Site (Fixture A)',
+    description:
+      'Fluid layout with responsive navigation, flexible images, CSS grid/flex, valid viewport meta, and legitimately scrollable nested table.',
+    path: '/responsive/healthy',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary:
+      '0 expected confirmed responsive layout issues across all 4 emulated viewport profiles.',
+    isControlledFixture: true,
+    isResponsiveFixture: true,
+  },
+  {
+    id: 'responsive-faulty-demo',
+    name: 'Responsive Faults Demo (Fixture B)',
+    description:
+      'Healthy at 1280×720 desktop with deterministic mobile overflow, oversized image, clipped text box, and overlapping cards at narrower viewports.',
+    path: '/responsive/faulty',
+    expectedOutcome: 'issues_found',
+    expectedFindingsSummary:
+      'Expected horizontal_overflow, oversized_element, clipped_content, and potential_overlap at narrow emulated viewports.',
+    isControlledFixture: true,
+    isResponsiveFixture: true,
+  },
+  {
+    id: 'responsive-meta-demo',
+    name: 'Viewport Configuration Demo (Fixture C)',
+    description:
+      'Missing viewport meta tag demonstrating configuration observation versus directly measured layout defects.',
+    path: '/responsive/viewport-meta',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary:
+      'Expected viewport_meta observation without falsely marking the site unusable.',
+    isControlledFixture: true,
+    isResponsiveFixture: true,
+  },
+  {
+    id: 'responsive-ambiguous-demo',
+    name: 'Ambiguous Responsive Patterns (Fixture D)',
+    description:
+      'Scrollable table, off-canvas drawer, sticky header, decorative overlay, modal backdrop, hidden element, ellipsis truncation, and subpixel rounding.',
+    path: '/responsive/ambiguous',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary:
+      'Expected 0 confirmed layout defects from legitimate responsive UI patterns.',
+    isControlledFixture: true,
+    isResponsiveFixture: true,
+  },
+  {
+    id: 'responsive-mixed-demo',
+    name: 'Mixed 3-Module Demo (Fixture F)',
+    description:
+      'Combines Phase 2 core diagnostic defects, Phase 3A accessibility violations, and Phase 3B.1 responsive overflow simultaneously.',
+    path: '/responsive/mixed',
+    expectedOutcome: 'issues_found',
+    expectedFindingsSummary:
+      'All 3 modules independently report their respective findings under a unified overall outcome.',
+    isControlledFixture: true,
+    isAccessibilityFixture: true,
+    isResponsiveFixture: true,
+  },
 ] as const;
 
-export const MultiPageFixtureIdSchema = z.enum(['multipage-demo', 'a11y-multipage-demo']);
+export const MultiPageFixtureIdSchema = z.enum([
+  'multipage-demo',
+  'a11y-multipage-demo',
+  'responsive-multipage-demo',
+]);
 export type MultiPageFixtureId = z.infer<typeof MultiPageFixtureIdSchema>;
 
 export interface MultiPageFixtureTarget {
@@ -107,6 +191,7 @@ export interface MultiPageFixtureTarget {
   path: string;
   isControlledFixture: true;
   isAccessibilityFixture?: boolean;
+  isResponsiveFixture?: boolean;
 }
 
 export const MULTI_PAGE_DEMO_TARGET: MultiPageFixtureTarget = {
@@ -128,13 +213,27 @@ export const A11Y_MULTI_PAGE_DEMO_TARGET: MultiPageFixtureTarget = {
   isAccessibilityFixture: true,
 };
 
+export const RESPONSIVE_MULTI_PAGE_DEMO_TARGET: MultiPageFixtureTarget = {
+  id: 'responsive-multipage-demo',
+  name: 'Multi-Page Responsive Site (Fixture E)',
+  description:
+    'Bounded local multi-page fixture with a shared overflowing nav across 3 pages, unique per-page responsive issues, and a clean responsive subpage.',
+  path: '/responsive/multipage/',
+  isControlledFixture: true,
+  isResponsiveFixture: true,
+};
+
 export function resolveMultiPageFixtureUrl(
   origin: string = DEFAULT_DEMO_SITE_ORIGIN,
   fixtureId: MultiPageFixtureId = 'multipage-demo',
 ): string {
   const normalizedOrigin = origin.endsWith('/') ? origin.slice(0, -1) : origin;
   const target =
-    fixtureId === 'a11y-multipage-demo' ? A11Y_MULTI_PAGE_DEMO_TARGET : MULTI_PAGE_DEMO_TARGET;
+    fixtureId === 'a11y-multipage-demo'
+      ? A11Y_MULTI_PAGE_DEMO_TARGET
+      : fixtureId === 'responsive-multipage-demo'
+        ? RESPONSIVE_MULTI_PAGE_DEMO_TARGET
+        : MULTI_PAGE_DEMO_TARGET;
   return `${normalizedOrigin}${target.path}`;
 }
 

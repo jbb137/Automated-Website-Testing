@@ -29,6 +29,7 @@ export function createRunsRouter(runService: RunService): Router {
         parsed.url,
         parsed.authorized,
         parsed.accessibility,
+        parsed.responsive,
       );
       res.status(202).json(run);
       return;
@@ -39,6 +40,7 @@ export function createRunsRouter(runService: RunService): Router {
           parsed.fixtureId,
           parsed.config,
           parsed.accessibility,
+          parsed.responsive,
         );
         res.status(202).json(run);
         return;
@@ -48,12 +50,14 @@ export function createRunsRouter(runService: RunService): Router {
         parsed.authorized,
         parsed.config,
         parsed.accessibility,
+        parsed.responsive,
       );
       res.status(202).json(run);
       return;
     }
     const accessibility = 'accessibility' in parsed ? parsed.accessibility : undefined;
-    const run = await runService.startDemoRun(parsed.targetId, accessibility);
+    const responsive = 'responsive' in parsed ? parsed.responsive : undefined;
+    const run = await runService.startDemoRun(parsed.targetId, accessibility, responsive);
     res.status(202).json(run);
   });
 
@@ -126,6 +130,27 @@ export function createRunsRouter(runService: RunService): Router {
         404,
         'ACCESSIBILITY_NOT_FOUND',
         `Accessibility results were not found for run ${runId}.`,
+      );
+    }
+    res.status(200).json(payload);
+  });
+
+  router.get('/:runId/responsive', async (req, res) => {
+    const runId = parseUuidParam(req.params.runId, 'runId');
+    const payload = await runService.getResponsiveReport(runId, {
+      viewport: typeof req.query.viewport === 'string' ? req.query.viewport : undefined,
+      severity: typeof req.query.severity === 'string' ? req.query.severity : undefined,
+      classification:
+        typeof req.query.classification === 'string' ? req.query.classification : undefined,
+      checkId: typeof req.query.checkId === 'string' ? req.query.checkId : undefined,
+      page: typeof req.query.page === 'string' ? req.query.page : undefined,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+    });
+    if (!payload) {
+      throw new HttpError(
+        404,
+        'RESPONSIVE_NOT_FOUND',
+        `Responsive results were not found for run ${runId}.`,
       );
     }
     res.status(200).json(payload);

@@ -4,6 +4,7 @@ import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAccessibilityFixtureHandler } from './accessibility.js';
 import { createMultiPageFixtureHandler } from './multipage.js';
+import { createResponsiveFixtureHandler } from './responsive.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -78,6 +79,7 @@ function handleRequest(
   publicDir: string,
   multiPageHandler: ReturnType<typeof createMultiPageFixtureHandler>['handle'],
   a11yHandler: ReturnType<typeof createAccessibilityFixtureHandler>['handle'],
+  responsiveHandler: ReturnType<typeof createResponsiveFixtureHandler>['handle'],
   req: IncomingMessage,
   res: ServerResponse,
 ): void {
@@ -99,6 +101,10 @@ function handleRequest(
   }
 
   if (a11yHandler(req, res, requestUrl)) {
+    return;
+  }
+
+  if (responsiveHandler(req, res, requestUrl)) {
     return;
   }
 
@@ -159,9 +165,17 @@ export async function startDemoSiteServer(
   const publicDir = resolvePublicDir();
   const multiPageFixture = createMultiPageFixtureHandler();
   const a11yFixture = createAccessibilityFixtureHandler();
+  const responsiveFixture = createResponsiveFixtureHandler();
 
   const server = createServer((req, res) => {
-    handleRequest(publicDir, multiPageFixture.handle, a11yFixture.handle, req, res);
+    handleRequest(
+      publicDir,
+      multiPageFixture.handle,
+      a11yFixture.handle,
+      responsiveFixture.handle,
+      req,
+      res,
+    );
   });
 
   await new Promise<void>((resolveListen, rejectListen) => {

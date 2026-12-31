@@ -3,6 +3,7 @@ import {
   A11Y_MULTI_PAGE_DEMO_TARGET,
   DEFAULT_EXTERNAL_SCAN_LIMITS,
   MULTI_PAGE_DEMO_TARGET,
+  RESPONSIVE_MULTI_PAGE_DEMO_TARGET,
   countClassifications,
   countSeverities,
   emptyClassificationCounts,
@@ -24,6 +25,8 @@ import {
   type CrawlPageRecord,
   type DemoTargetId,
   type MultiPageFixtureId,
+  type ResponsiveConfig,
+  type ResponsiveRunPayload,
   type RunRecord,
   type RunSummary,
   type ScanLimitsSnapshot,
@@ -178,6 +181,7 @@ export class RunService {
   async startDemoRun(
     targetId: DemoTargetId,
     accessibility?: AccessibilityConfig,
+    responsive?: ResponsiveConfig,
   ): Promise<RunRecord> {
     this.assertNoActiveRun();
 
@@ -238,6 +242,10 @@ export class RunService {
       severityCounts: emptySeverityCounts(),
       accessibilityConfig: accessibility ?? null,
       accessibilitySummary: null,
+      responsiveConfig: responsive ?? null,
+      responsiveSummary: null,
+      overallOutcome: null,
+      moduleOutcomes: null,
       moduleResults: [],
       artifacts: [],
       engineError: null,
@@ -261,6 +269,7 @@ export class RunService {
       demoLimits,
       this.activeAbortController.signal,
       accessibility,
+      responsive,
     );
     return initialRun;
   }
@@ -269,6 +278,7 @@ export class RunService {
     rawUrl: string,
     authorized: boolean,
     accessibility?: AccessibilityConfig,
+    responsive?: ResponsiveConfig,
   ): Promise<RunRecord> {
     if (!this.externalScanEnabled) {
       throw new HttpError(
@@ -353,6 +363,10 @@ export class RunService {
       severityCounts: emptySeverityCounts(),
       accessibilityConfig: accessibility ?? null,
       accessibilitySummary: null,
+      responsiveConfig: responsive ?? null,
+      responsiveSummary: null,
+      overallOutcome: null,
+      moduleOutcomes: null,
       moduleResults: [],
       artifacts: [],
       engineError: null,
@@ -375,6 +389,7 @@ export class RunService {
       this.externalScanLimits,
       this.activeAbortController.signal,
       accessibility,
+      responsive,
     );
     return initialRun;
   }
@@ -383,13 +398,22 @@ export class RunService {
     fixtureId: MultiPageFixtureId,
     config: CrawlConfig,
     accessibility?: AccessibilityConfig,
+    responsive?: ResponsiveConfig,
   ): Promise<RunRecord> {
     this.assertNoActiveRun();
-    if (fixtureId !== 'multipage-demo' && fixtureId !== 'a11y-multipage-demo') {
+    if (
+      fixtureId !== 'multipage-demo' &&
+      fixtureId !== 'a11y-multipage-demo' &&
+      fixtureId !== 'responsive-multipage-demo'
+    ) {
       throw new HttpError(400, 'INVALID_FIXTURE', `Unknown crawl fixture: ${fixtureId}`);
     }
     const fixtureMeta =
-      fixtureId === 'a11y-multipage-demo' ? A11Y_MULTI_PAGE_DEMO_TARGET : MULTI_PAGE_DEMO_TARGET;
+      fixtureId === 'a11y-multipage-demo'
+        ? A11Y_MULTI_PAGE_DEMO_TARGET
+        : fixtureId === 'responsive-multipage-demo'
+          ? RESPONSIVE_MULTI_PAGE_DEMO_TARGET
+          : MULTI_PAGE_DEMO_TARGET;
     const startUrl = resolveMultiPageFixtureUrl(this.demoSiteOrigin, fixtureId);
     const limits = resolveCrawlLimitsSnapshot(config, { isDemoFixture: true });
     const runId = randomUUID();
@@ -441,6 +465,10 @@ export class RunService {
       severityCounts: emptySeverityCounts(),
       accessibilityConfig: accessibility ?? null,
       accessibilitySummary: null,
+      responsiveConfig: responsive ?? null,
+      responsiveSummary: null,
+      overallOutcome: null,
+      moduleOutcomes: null,
       moduleResults: [],
       artifacts: [],
       engineError: null,
@@ -464,6 +492,7 @@ export class RunService {
       true,
       this.activeAbortController.signal,
       accessibility,
+      responsive,
     );
     return initialRun;
   }
@@ -473,6 +502,7 @@ export class RunService {
     authorized: boolean,
     config: CrawlConfig,
     accessibility?: AccessibilityConfig,
+    responsive?: ResponsiveConfig,
   ): Promise<RunRecord> {
     if (!this.externalScanEnabled || !this.siteCrawlEnabled) {
       throw new HttpError(
@@ -552,6 +582,10 @@ export class RunService {
       severityCounts: emptySeverityCounts(),
       accessibilityConfig: accessibility ?? null,
       accessibilitySummary: null,
+      responsiveConfig: responsive ?? null,
+      responsiveSummary: null,
+      overallOutcome: null,
+      moduleOutcomes: null,
       moduleResults: [],
       artifacts: [],
       engineError: null,
@@ -575,6 +609,7 @@ export class RunService {
       false,
       this.activeAbortController.signal,
       accessibility,
+      responsive,
     );
     return initialRun;
   }
@@ -587,6 +622,7 @@ export class RunService {
     isDemoFixture: boolean,
     abortSignal: AbortSignal,
     accessibility?: AccessibilityConfig,
+    responsive?: ResponsiveConfig,
   ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
@@ -609,6 +645,7 @@ export class RunService {
         urlPolicy,
         config,
         accessibility,
+        responsive,
         isDemoFixture,
         respectRobotsTxt: true,
         lookupFn: this.lookupFn,
@@ -728,6 +765,23 @@ export class RunService {
       if (crawlResult.accessibilityPayload) {
         await this.repository.saveAccessibilityReport(crawlResult.accessibilityPayload);
       }
+      if (crawlResult.responsiveScreenshots && crawlResult.responsiveScreenshots.length > 0) {
+        for (const shot of crawlResult.responsiveScreenshots) {
+          await this.repository
+            .saveScreenshotArtifact({
+              runId: initialRun.id,
+              artifactId: shot.id,
+              buffer: shot.buffer,
+              width: shot.width,
+              height: shot.height,
+              capturedAt: shot.capturedAt,
+            })
+            .catch(() => undefined);
+        }
+      }
+      if (crawlResult.responsivePayload) {
+        await this.repository.saveResponsiveReport(crawlResult.responsivePayload);
+      }
 
       const firstPage = crawlResult.pageSummaries[0];
       const finalRun: RunRecord = {
@@ -770,6 +824,9 @@ export class RunService {
         findingGroupCounts: crawlResult.findingGroupCounts,
         severityCounts: countSeverities(crawlResult.findings),
         accessibilitySummary: crawlResult.accessibilitySummary,
+        responsiveSummary: crawlResult.responsiveSummary,
+        overallOutcome: crawlResult.overallOutcome,
+        moduleOutcomes: crawlResult.moduleOutcomes,
         moduleResults: crawlResult.moduleResults,
         engineError: crawlResult.engineError,
       };
@@ -813,6 +870,7 @@ export class RunService {
     limits: ScanLimitsSnapshot,
     abortSignal: AbortSignal,
     accessibility?: AccessibilityConfig,
+    responsive?: ResponsiveConfig,
   ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
@@ -846,6 +904,7 @@ export class RunService {
         runTimeoutMs: limits.runTimeoutMs,
         limits,
         accessibility,
+        responsive,
         lookupFn: this.lookupFn,
         abortSignal,
         onStep: persistStep,
@@ -873,6 +932,23 @@ export class RunService {
       }
       if (engineResult.accessibilityPayload) {
         await this.repository.saveAccessibilityReport(engineResult.accessibilityPayload);
+      }
+      if (engineResult.responsiveScreenshots && engineResult.responsiveScreenshots.length > 0) {
+        for (const shot of engineResult.responsiveScreenshots) {
+          await this.repository
+            .saveScreenshotArtifact({
+              runId: initialRun.id,
+              artifactId: shot.id,
+              buffer: shot.buffer,
+              width: shot.width,
+              height: shot.height,
+              capturedAt: shot.capturedAt,
+            })
+            .catch(() => undefined);
+        }
+      }
+      if (engineResult.responsivePayload) {
+        await this.repository.saveResponsiveReport(engineResult.responsivePayload);
       }
 
       if (engineResult.screenshot) {
@@ -955,6 +1031,9 @@ export class RunService {
         findingGroupCounts: buildFindingGroups(findings, initialRun.targetUrl).counts,
         severityCounts: countSeverities(findings),
         accessibilitySummary: engineResult.accessibilitySummary,
+        responsiveSummary: engineResult.responsiveSummary,
+        overallOutcome: engineResult.overallOutcome,
+        moduleOutcomes: engineResult.moduleOutcomes,
         moduleResults: engineResult.moduleResults,
         artifacts,
         engineError: engineResult.engineError,
@@ -1118,6 +1197,47 @@ export class RunService {
     return { ...payload, groups };
   }
 
+  async getResponsiveReport(
+    runId: string,
+    filters: {
+      viewport?: string;
+      severity?: string;
+      classification?: string;
+      checkId?: string;
+      page?: string;
+      q?: string;
+    } = {},
+  ): Promise<ResponsiveRunPayload | null> {
+    const payload = await this.repository.getResponsiveReport(runId);
+    if (!payload) return null;
+    const viewport = filters.viewport?.trim().toLowerCase();
+    const sev = filters.severity?.trim().toLowerCase();
+    const cls = filters.classification?.trim().toLowerCase();
+    const checkId = filters.checkId?.trim().toLowerCase();
+    const page = filters.page?.trim().toLowerCase();
+    const q = filters.q?.trim().toLowerCase();
+
+    const groups = payload.groups.filter((g) => {
+      if (viewport && viewport !== 'all' && !g.affectedViewports.includes(viewport as never)) {
+        return false;
+      }
+      if (sev && sev !== 'all' && g.severity !== sev) return false;
+      if (cls && cls !== 'all' && g.classification !== cls) return false;
+      if (checkId && checkId !== 'all' && g.checkId !== checkId) return false;
+      if (page && page !== 'all' && !g.affectedPages.some((p) => p.toLowerCase().includes(page))) {
+        return false;
+      }
+      if (
+        q &&
+        !`${g.checkId} ${g.title} ${g.description} ${g.selectorSignature}`.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return { ...payload, groups };
+  }
+
   async getArtifactFilePath(runId: string, artifactId: string): Promise<string | null> {
     const run = await this.repository.getRun(runId);
     if (!run) {
@@ -1134,6 +1254,12 @@ export class RunService {
             g.elements.some((el) => el.elementArtifactId === artifactId) ||
             g.elementSubgroups.some((s) => s.sampleArtifactId === artifactId),
         );
+      }
+    }
+    if (!hasArtifact && (run.responsiveSummary?.screenshotsCaptured ?? 0) > 0) {
+      const resp = await this.repository.getResponsiveReport(runId);
+      if (resp) {
+        hasArtifact = resp.cells.some((c) => c.screenshotArtifactId === artifactId);
       }
     }
     if (!hasArtifact) {

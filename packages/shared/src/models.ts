@@ -19,12 +19,14 @@ import {
   FindingGroupCountsSchema,
   FrameContextSchema,
 } from './diagnostics.js';
-import { TestModuleResultSchema } from './modules.js';
+import { TestModuleResultSchema, UnifiedModuleOutcomesSchema } from './modules.js';
 import {
   FindingClassificationSchema,
   FindingSeveritySchema,
   RedirectHopSchema,
+  SiteOutcomeSchema,
 } from './models-primitives.js';
+import { ResponsiveConfigSchema, ResponsiveSummarySchema } from './responsive.js';
 import { DemoTargetIdSchema, DemoTargetSchema, MultiPageFixtureIdSchema } from './targets.js';
 import { MAX_EXTERNAL_URL_LENGTH } from './url-policy.js';
 
@@ -32,9 +34,11 @@ export {
   FindingClassificationSchema,
   FindingSeveritySchema,
   RedirectHopSchema,
+  SiteOutcomeSchema,
   type FindingClassification,
   type FindingSeverity,
   type RedirectHop,
+  type SiteOutcome,
 } from './models-primitives.js';
 
 export const UUID_PATTERN =
@@ -54,9 +58,6 @@ export const ExecutionStatusSchema = z.enum([
   'engine_error',
 ]);
 export type ExecutionStatus = z.infer<typeof ExecutionStatusSchema>;
-
-export const SiteOutcomeSchema = z.enum(['passed', 'issues_found', 'inconclusive']);
-export type SiteOutcome = z.infer<typeof SiteOutcomeSchema>;
 
 export const InspectionCoverageSchema = z.enum([
   'full',
@@ -309,6 +310,10 @@ export const RunRecordSchema = z.object({
   severityCounts: SeverityCountsSchema,
   accessibilityConfig: AccessibilityConfigSchema.nullable().default(null),
   accessibilitySummary: AccessibilitySummarySchema.nullable().default(null),
+  responsiveConfig: ResponsiveConfigSchema.nullable().default(null),
+  responsiveSummary: ResponsiveSummarySchema.nullable().default(null),
+  overallOutcome: SiteOutcomeSchema.nullable().default(null),
+  moduleOutcomes: UnifiedModuleOutcomesSchema.nullable().default(null),
   moduleResults: z.array(TestModuleResultSchema).default([]),
   artifacts: z.array(ArtifactMetadataSchema),
   engineError: EngineErrorSchema.nullable(),
@@ -342,6 +347,9 @@ export const RunSummarySchema = z.object({
   uniqueBrokenLinks: z.number().int().nonnegative().default(0),
   brokenLinkOccurrences: z.number().int().nonnegative().default(0),
   accessibilitySummary: AccessibilitySummarySchema.nullable().default(null),
+  responsiveSummary: ResponsiveSummarySchema.nullable().default(null),
+  overallOutcome: SiteOutcomeSchema.nullable().default(null),
+  moduleOutcomes: UnifiedModuleOutcomesSchema.nullable().default(null),
   hasScreenshot: z.boolean(),
 });
 export type RunSummary = z.infer<typeof RunSummarySchema>;
@@ -351,6 +359,7 @@ export const DemoRunRequestSchema = z
     mode: z.literal('demo'),
     targetId: DemoTargetIdSchema,
     accessibility: AccessibilityConfigSchema.optional(),
+    responsive: ResponsiveConfigSchema.optional(),
   })
   .strict();
 
@@ -360,6 +369,7 @@ export const ExternalUrlRunRequestSchema = z
     url: z.string().min(1).max(MAX_EXTERNAL_URL_LENGTH),
     authorized: z.literal(true),
     accessibility: AccessibilityConfigSchema.optional(),
+    responsive: ResponsiveConfigSchema.optional(),
   })
   .strict();
 
@@ -377,6 +387,7 @@ export const CrawlExternalRunRequestSchema = z
       excludedPaths: [],
     }),
     accessibility: AccessibilityConfigSchema.optional(),
+    responsive: ResponsiveConfigSchema.optional(),
   })
   .strict();
 
@@ -393,6 +404,7 @@ export const CrawlFixtureRunRequestSchema = z
       excludedPaths: [],
     }),
     accessibility: AccessibilityConfigSchema.optional(),
+    responsive: ResponsiveConfigSchema.optional(),
   })
   .strict();
 
@@ -515,6 +527,9 @@ export function toRunSummary(run: RunRecord): RunSummary {
     uniqueBrokenLinks: run.linkSummary?.uniqueBrokenDestinations ?? 0,
     brokenLinkOccurrences: run.linkSummary?.brokenLinkOccurrences ?? 0,
     accessibilitySummary: run.accessibilitySummary ?? null,
+    responsiveSummary: run.responsiveSummary ?? null,
+    overallOutcome: run.overallOutcome ?? run.siteOutcome,
+    moduleOutcomes: run.moduleOutcomes ?? null,
     hasScreenshot:
       run.artifacts.some((artifact) => artifact.kind === 'screenshot') ||
       run.crawlPages.some((p) => p.hasScreenshot),

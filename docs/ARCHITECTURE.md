@@ -170,13 +170,24 @@ Instead of calling `route.fulfill({ response })` directly onto the original URL 
 - **Mapping & sanitization (`mapper.ts`):** Maps `violations` → `detected_issue`, `incomplete` → `potential_issue`, `best-practice`-only rules → `informational` (never inflating WCAG violation totals). Preserves raw `axeImpact` (`null` → `info` / `Unrated`), extracts real measured contrast ratios directly from axe check `data`, attaches deterministic remediation templates + generic HTML examples (always rendered as plain text), and sanitizes HTML excerpts (`value`/`data-token`/`data-csrf`/URLs redacted, `<= 500` chars).
 - **Non-invasive element evidence (`evidence.ts`):** Read-only `getBoundingClientRect()` + `page.screenshot({ clip })` inside the current viewport without mutating target DOM styles/attributes. Caps at `10` crops/page, `25`/crawl, and `25 MB` total crawl screenshots; skips ambiguous/nested-frame/shadow-DOM/off-screen elements cleanly.
 - **Cross-page aggregation (`aggregate.ts`):** SHA-256 rule grouping + normalized element subgroups (`a11y_<fingerprint>`), excluding `inapplicable` rules from pass counts.
-- **Persistence & endpoints (`apps/api` `0.3.0-phase3a`):** Stores `accessibility.json` atomically in `data/crawl-pages/<runId>/`, compact `accessibilitySummary` & `moduleResults` on parent `data/runs/<runId>.json`, and serves `GET /api/runs/:runId/accessibility` (`bucket`, `severity`, `ruleId`, `wcagLevel`, `page`, `q`) plus element crop PNGs via `/api/runs/:runId/artifacts/:artifactId`.
+- **Persistence & endpoints (`apps/api` `0.4.0-phase3b1`):** Stores `accessibility.json` atomically in `data/crawl-pages/<runId>/`, compact `accessibilitySummary` & `moduleResults` on parent `data/runs/<runId>.json`, and serves `GET /api/runs/:runId/accessibility` (`bucket`, `severity`, `ruleId`, `wcagLevel`, `page`, `q`) plus element crop PNGs via `/api/runs/:runId/artifacts/:artifactId`.
+
+## Phase 3B.1 Responsive Module, Iframe Accuracy & Unified Outcomes
+
+- **Empty/loading/sandboxed iframe handling (`packages/engine/src/accessibility/`):** `isSameOriginContentFrame()` and `probeFrameMeaningfulness()` avoid blind `about:blank` bypasses and skip empty auxiliary/loading frames (`emptyFramesSkipped`, `loadingFramesSkipped`). Pure Playwright `getHostingFrameMeta()` checks `ElementHandle.getAttribute('sandbox')` immediately so `<iframe sandbox="">` never hangs `frame.evaluate()`. Meaningful same-origin iframes record `frameUrl`, `frameSelector`, `frameIndex`, and `frameTitle` and stay separated during cross-page aggregation.
+- **Unified multi-module outcomes (`packages/shared/src/modules.ts`):** `computeUnifiedModuleOutcomes()` emits `overallOutcome` and `moduleOutcomes` (`core`, `accessibility`, `responsive`) alongside `executionStatus` and `inspectionCoverage`, preventing an enabled failing module from being masked by a passing core scan. UI summaries rename `"Detected Website Issues"` → `"Core Diagnostic Issues"`.
+- **Responsive testing engine (`packages/engine/src/responsive/`):**
+  - `checks.ts` — Read-only bounded DOM/geometry inspection (`1,500` nodes, `250` overlap pairs, `2 CSS px` tolerance) covering `horizontal_overflow`, `oversized_element`, `unbroken_text_overflow` (catching non-clipped block elements whose `scrollWidth` spills past the layout viewport), `fixed_control_overflow`, `clipped_content`, `potential_overlap` (`elementsFromPoint()` hit-testing), and `viewport_meta`. Accounts for Chromium `isMobile: true` auto-expanded `window.innerWidth` via `effectiveVpW = Math.min(vpW, PROFILE_W, visVpW)` when `metaStatus === 'present_responsive'`.
+  - `runner.ts` — `isExactPrimaryDesktopMatch()` reuses the primary `1280×720 @1x` desktop page and PNG without re-navigating; secondary profiles launch fresh isolated guarded `BrowserContext`s sharing `resources.browser`, `resources.guardProxy`, `CrawlBudget`, and the `25 MB` screenshot storage cap via baseline-first scheduling.
+  - `aggregate.ts` — SHA-256 `resp_<16hex>` fingerprinting across pages and viewports, building `ResponsiveRunPayload`, matrix stats, and `TestModuleResult`.
+- **Persistence & endpoints (`apps/api` `0.4.0-phase3b1`):** Stores `responsive.json` atomically in `data/crawl-pages/<runId>/`, compact `responsiveSummary`/`overallOutcome`/`moduleOutcomes` on parent `data/runs/<runId>.json`, and serves `GET /api/runs/:runId/responsive` (`viewport`, `severity`, `classification`, `checkId`, `page`, `q`) plus viewport PNGs via `/api/runs/:runId/artifacts/:artifactId`.
+- **Dashboard overlays (`apps/web`):** `ResponsiveResultsView.tsx` renders unmodified PNG screenshots with toggleable read-only SVG bounding-box overlays (`viewBox` in CSS px matching the profile dimensions) and an expandable lightbox.
 
 ## API Endpoints
 
 - `GET /api/health` — Live server health, active run ID, `externalScanEnabled`, `siteCrawlEnabled`, and real demo fixture reachability probe.
-- `GET /api/targets` — Authorized single-page demo targets (`healthy-demo`, `faulty-demo`, plus `a11y-healthy-demo`, `a11y-faulty-demo`, `a11y-ambiguous-demo`, `a11y-mixed-demo`).
-- `POST /api/runs` — Queue and execute `mode: 'demo'`, `mode: 'url'`, `mode: 'crawl'` (`url` + `authorized: true` or `fixtureId: 'multipage-demo' | 'a11y-multipage-demo'`), or legacy `{ targetId }`, with optional `accessibility` config (`202 Accepted`, `400` invalid/rejected, `409` scan active).
+- `GET /api/targets` — Authorized single-page demo targets (`healthy-demo`, `faulty-demo`, Accessibility Fixtures A/B/D/E + `a11y-iframes-demo`, and Responsive Fixtures A/B/C/D/F).
+- `POST /api/runs` — Queue and execute `mode: 'demo'`, `mode: 'url'`, `mode: 'crawl'` (`url` + `authorized: true` or `fixtureId: 'multipage-demo' | 'a11y-multipage-demo' | 'responsive-multipage-demo'`), or legacy `{ targetId }`, with optional `accessibility` and `responsive` configs (`202 Accepted`, `400` invalid/rejected, `409` scan active).
 - `POST /api/runs/:runId/cancel` — Abort the active run, trigger resource cleanup, preserve completed pages, and mark `executionStatus: 'cancelled'` (`siteOutcome: 'inconclusive'` if partial pages exist).
 - `GET /api/runs` — List persisted run summaries (newest first).
 - `GET /api/runs/:runId` — Fetch full run record.
@@ -184,6 +195,7 @@ Instead of calling `route.fulfill({ response })` directly onto the original URL 
 - `GET /api/runs/:runId/links` — Fetch grouped broken-link & skipped inventory (optional `?status=` and `?q=`).
 - `GET /api/runs/:runId/groups` — Fetch grouped diagnostic findings (optional filters).
 - `GET /api/runs/:runId/accessibility` — Fetch aggregated accessibility report, rule groups, page reports, passed/inapplicable rule IDs, and manual review checklist.
+- `GET /api/runs/:runId/responsive` — Fetch aggregated responsive layout report, page-profile matrix, overlay coordinates, and filtered viewport finding groups.
 - `GET /api/runs/:runId/artifacts/:artifactId` — Stream PNG screenshot (`image/png`, `X-Content-Type-Options: nosniff`).
 
 ## Future Database Migration Path

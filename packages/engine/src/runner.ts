@@ -6,9 +6,12 @@ import {
   ACCESSIBILITY_ELEMENT_SCREENSHOT_PAGE_CAP,
   DEFAULT_EXTERNAL_SCAN_LIMITS,
   MAX_TOTAL_SCREENSHOT_BYTES_HARD_LIMIT,
+  computeUnifiedModuleOutcomes,
   countClassifications,
   emptyAccessibilitySummary,
+  emptyResponsiveSummary,
   redactSensitiveUrl,
+  resolveResponsiveProfiles,
   sanitizeEvidenceText,
   type AccessibilityConfig,
   type AccessibilityRunPayload,
@@ -21,10 +24,14 @@ import {
   type PageLoadSummary,
   type RedirectHop,
   type RenderSignals,
+  type ResponsiveConfig,
+  type ResponsiveRunPayload,
+  type ResponsiveSummary,
   type ScanLimitation,
   type ScanLimitsSnapshot,
   type SiteOutcome,
   type TestModuleResult,
+  type UnifiedModuleOutcomes,
 } from '@sitelens/shared';
 import {
   accessibilitySummaryToModuleResult,
@@ -33,6 +40,18 @@ import {
 } from './accessibility/aggregate.js';
 import type { ElementCropBudget } from './accessibility/evidence.js';
 import { getBundledAxeInfo, runAccessibilityCheckOnPage } from './accessibility/runner.js';
+import {
+  buildResponsiveRunPayload,
+  responsiveSummaryToModuleResult,
+  type ResponsiveCellBundle,
+} from './responsive/aggregate.js';
+import {
+  inspectLivePageResponsive,
+  isExactPrimaryDesktopMatch,
+  makeUnattemptedCell,
+  runSecondaryViewportInspection,
+  type ResponsiveScreenshotBudget,
+} from './responsive/runner.js';
 import { createRunContext } from './context.js';
 import { correlateAndClassifyRun } from './correlation.js';
 import type { BudgetExhaustionTracker } from './diagnostics/budget-summary.js';
@@ -75,6 +94,9 @@ export interface EngineRunInput {
   limits?: Partial<ScanLimitsSnapshot>;
   accessibility?: AccessibilityConfig;
   accessibilityTimeoutMs?: number;
+  responsive?: ResponsiveConfig;
+  responsiveTimeoutMs?: number;
+  responsiveSettleDelayMs?: number;
   abortSignal?: AbortSignal;
   onStep?: (step: string) => void;
   /** Internal testing hooks for verifying engine-error, DNS, and cleanup paths. */
@@ -109,6 +131,12 @@ export interface EngineRunResult {
   accessibilitySummary: AccessibilitySummary | null;
   accessibilityPageBundle: AccessibilityPageBundle | null;
   elementScreenshots: CapturedScreenshot[];
+  responsivePayload: ResponsiveRunPayload | null;
+  responsiveSummary: ResponsiveSummary | null;
+  responsivePrimaryBundle: ResponsiveCellBundle | null;
+  responsiveScreenshots: CapturedScreenshot[];
+  overallOutcome: SiteOutcome | null;
+  moduleOutcomes: UnifiedModuleOutcomes | null;
   moduleResults: TestModuleResult[];
   engineError: EngineError | null;
 }
@@ -193,6 +221,10 @@ export interface SharedBrowserInspectionInput {
   elementCropBudget?: ElementCropBudget;
   skipAccessibility?: boolean;
   skipAccessibilityReason?: string;
+  responsive?: ResponsiveConfig;
+  responsiveTimeoutMs?: number;
+  responsiveSettleDelayMs?: number;
+  responsiveScreenshotBudget?: ResponsiveScreenshotBudget;
   executeAxeOverride?: () => Promise<AxeResults>;
   modules?: CheckModule[];
   lookupFn?: DnsLookupFn;
@@ -235,6 +267,7 @@ export async function inspectPageInBrowser(
     screenshot: CapturedScreenshot | null;
     accessibilityPageBundle: AccessibilityPageBundle | null;
     elementScreenshots: CapturedScreenshot[];
+    responsivePrimaryBundle: ResponsiveCellBundle | null;
   } = {
     browserContext: null,
     page: null,
@@ -242,6 +275,7 @@ export async function inspectPageInBrowser(
     screenshot: null,
     accessibilityPageBundle: null,
     elementScreenshots: [],
+    responsivePrimaryBundle: null,
   };
   let pageSummary = emptyPageSummary(input.targetUrl);
   let renderSignals: RenderSignals | null = null;
@@ -414,6 +448,43 @@ export async function inspectPageInBrowser(
       resources.accessibilityPageBundle = a11yRes.bundle;
       resources.elementScreenshots = a11yRes.elementScreenshots;
     }
+
+    if (
+      input.responsive?.enabled &&
+      resources.page &&
+      pageSummary.navigationSucceeded &&
+      pageSummary.httpStatus === 200 &&
+      !context.hasRestrictedOrRateLimited() &&
+      !resources.browserGuardState?.hasTopLevelPolicyBlock() &&
+      !input.abortSignal?.aborted
+    ) {
+      const profiles = resolveResponsiveProfiles(input.responsive);
+      const exactDesktop = profiles.find((p) => isExactPrimaryDesktopMatch(p, viewport));
+      if (exactDesktop) {
+        const respBudget: ResponsiveScreenshotBudget = input.responsiveScreenshotBudget ?? {
+          remainingBytes: Math.max(
+            0,
+            MAX_TOTAL_SCREENSHOT_BYTES_HARD_LIMIT - (resources.screenshot?.buffer.byteLength ?? 0),
+          ),
+        };
+        const respRes = await inspectLivePageResponsive({
+          runId: input.runId,
+          page: resources.page,
+          pageUrl: pageSummary.finalUrl ?? input.targetUrl,
+          profile: exactDesktop,
+          browserVersion: input.browser.version(),
+          reusedPrimaryContext: true,
+          reusedScreenshot: resources.screenshot,
+          captureScreenshots: input.responsive.captureScreenshots,
+          screenshotTimeoutMs: input.screenshotTimeoutMs,
+          screenshotBudget: respBudget,
+          timeoutMs: input.responsiveTimeoutMs,
+          abortSignal: input.abortSignal,
+          settleDelayMs: 0,
+        });
+        resources.responsivePrimaryBundle = respRes.bundle;
+      }
+    }
   };
 
   try {
@@ -508,6 +579,16 @@ export async function inspectPageInBrowser(
       );
     }
 
+    const moduleOutcomes = computeUnifiedModuleOutcomes({
+      executionStatus: 'completed',
+      coreSiteOutcome: correlated.siteOutcome,
+      coreInspectionCoverage: correlated.inspectionCoverage,
+      coreDetectedIssues: correlated.classificationCounts.detectedIssues,
+      corePotentialIssues: correlated.classificationCounts.potentialIssues,
+      accessibility: accessibilitySummary,
+      responsive: null,
+    });
+
     return {
       runId: input.runId,
       executionStatus: 'completed',
@@ -530,6 +611,12 @@ export async function inspectPageInBrowser(
       accessibilitySummary,
       accessibilityPageBundle: resources.accessibilityPageBundle,
       elementScreenshots: resources.elementScreenshots,
+      responsivePayload: null,
+      responsiveSummary: null,
+      responsivePrimaryBundle: resources.responsivePrimaryBundle,
+      responsiveScreenshots: [],
+      overallOutcome: moduleOutcomes.overallOutcome,
+      moduleOutcomes,
       moduleResults,
       engineError: null,
     };
@@ -592,6 +679,25 @@ export async function inspectPageInBrowser(
       accessibilitySummary: cancelledA11ySummary,
       accessibilityPageBundle: null,
       elementScreenshots: [],
+      responsivePayload: null,
+      responsiveSummary: input.responsive?.enabled
+        ? emptyResponsiveSummary(
+            code === 'RUN_CANCELLED' ? 'cancelled' : 'failed',
+            resolveResponsiveProfiles(input.responsive),
+          )
+        : null,
+      responsivePrimaryBundle: null,
+      responsiveScreenshots: [],
+      overallOutcome: code === 'RUN_CANCELLED' ? 'inconclusive' : null,
+      moduleOutcomes: computeUnifiedModuleOutcomes({
+        executionStatus: code === 'RUN_CANCELLED' ? 'cancelled' : 'engine_error',
+        coreSiteOutcome: null,
+        coreInspectionCoverage: 'unusable',
+        coreDetectedIssues: 0,
+        corePotentialIssues: 0,
+        accessibility: cancelledA11ySummary,
+        responsive: null,
+      }),
       moduleResults:
         cancelledA11ySummary && input.accessibility
           ? [
@@ -692,6 +798,20 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
         accessibilitySummary: null,
         accessibilityPageBundle: null,
         elementScreenshots: [],
+        responsivePayload: null,
+        responsiveSummary: null,
+        responsivePrimaryBundle: null,
+        responsiveScreenshots: [],
+        overallOutcome: correlated.siteOutcome,
+        moduleOutcomes: computeUnifiedModuleOutcomes({
+          executionStatus: 'completed',
+          coreSiteOutcome: correlated.siteOutcome,
+          coreInspectionCoverage: correlated.inspectionCoverage,
+          coreDetectedIssues: correlated.classificationCounts.detectedIssues,
+          corePotentialIssues: correlated.classificationCounts.potentialIssues,
+          accessibility: null,
+          responsive: null,
+        }),
         moduleResults: [],
         engineError: null,
       };
@@ -734,7 +854,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
           })
         : chromium.launch({ headless: true }));
 
-    return await inspectPageInBrowser({
+    const primaryResult = await inspectPageInBrowser({
       runId,
       targetUrl: input.targetUrl,
       urlPolicy,
@@ -748,6 +868,9 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       captureScreenshot: input.captureScreenshot,
       accessibility: input.accessibility,
       accessibilityTimeoutMs: input.accessibilityTimeoutMs,
+      responsive: input.responsive,
+      responsiveTimeoutMs: input.responsiveTimeoutMs,
+      responsiveSettleDelayMs: input.responsiveSettleDelayMs,
       executeAxeOverride: input.executeAxeOverride,
       modules: input.modules,
       lookupFn: input.lookupFn,
@@ -755,6 +878,146 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       abortSignal: input.abortSignal,
       onStep: input.onStep,
     });
+
+    if (!input.responsive?.enabled) {
+      return primaryResult;
+    }
+
+    const respStartMs = Date.now();
+    const profiles = resolveResponsiveProfiles(input.responsive);
+    const browserVersion = resources.browser.version();
+    const primaryUrl = primaryResult.page.finalUrl ?? input.targetUrl;
+    const primaryEligible =
+      primaryResult.executionStatus === 'completed' &&
+      primaryResult.page.navigationSucceeded &&
+      primaryResult.page.httpStatus === 200;
+
+    const respBundles: ResponsiveCellBundle[] = [];
+    const responsiveScreenshots: CapturedScreenshot[] = [];
+    const usedBytesInitial =
+      (primaryResult.screenshot?.buffer.byteLength ?? 0) +
+      primaryResult.elementScreenshots.reduce((sum, s) => sum + s.buffer.byteLength, 0);
+    const respScreenshotBudget: ResponsiveScreenshotBudget = {
+      remainingBytes: Math.max(0, MAX_TOTAL_SCREENSHOT_BYTES_HARD_LIMIT - usedBytesInitial),
+    };
+    const extraRespLimitations: string[] = [];
+
+    for (const profile of profiles) {
+      if (
+        primaryResult.responsivePrimaryBundle &&
+        primaryResult.responsivePrimaryBundle.cell.profile.id === profile.id
+      ) {
+        respBundles.push(primaryResult.responsivePrimaryBundle);
+        continue;
+      }
+
+      if (!primaryEligible) {
+        respBundles.push(
+          makeUnattemptedCell(
+            primaryUrl,
+            profile,
+            browserVersion,
+            'Primary page inspection did not return HTTP 200; responsive check skipped.',
+            'skipped',
+          ),
+        );
+        continue;
+      }
+
+      if (input.abortSignal?.aborted) {
+        respBundles.push(
+          makeUnattemptedCell(
+            primaryUrl,
+            profile,
+            browserVersion,
+            'Scan was cancelled before this viewport profile ran.',
+            'unattempted',
+          ),
+        );
+        continue;
+      }
+
+      const proxyStats = resources.guardProxy?.getStats();
+      if (proxyStats?.requestLimitReached || proxyStats?.byteLimitReached) {
+        extraRespLimitations.push(
+          'Shared scan request/transfer budget exhausted before completing all viewport profiles.',
+        );
+        respBundles.push(
+          makeUnattemptedCell(
+            primaryUrl,
+            profile,
+            browserVersion,
+            'Skipped because shared request/transfer budget was exhausted.',
+            'unattempted',
+          ),
+        );
+        continue;
+      }
+
+      input.onStep?.(`Inspecting responsive layout (${profile.label})`);
+      const out = await runSecondaryViewportInspection({
+        runId,
+        browser: resources.browser,
+        targetUrl: primaryUrl,
+        urlPolicy,
+        profile,
+        limits,
+        captureScreenshots: input.responsive.captureScreenshots,
+        screenshotTimeoutMs,
+        screenshotBudget: respScreenshotBudget,
+        guardProxy: resources.guardProxy,
+        lookupFn: input.lookupFn,
+        allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
+        abortSignal: input.abortSignal,
+        settleDelayMs: input.responsiveSettleDelayMs,
+      });
+      respBundles.push(out.bundle);
+      if (out.screenshot) responsiveScreenshots.push(out.screenshot);
+    }
+
+    const cancelledDuringResp =
+      primaryResult.executionStatus === 'cancelled' || Boolean(input.abortSignal?.aborted);
+    const responsivePayload = buildResponsiveRunPayload(runId, profiles, respBundles, {
+      browserEngine: 'chromium',
+      browserVersion,
+      uniquePagesDiscovered: 1,
+      primaryPagesInspected: primaryResult.page.navigationSucceeded ? 1 : 0,
+      plannedCombinations: profiles.length,
+      durationMs: Date.now() - respStartMs,
+      cancelled: cancelledDuringResp,
+      extraLimitations: extraRespLimitations,
+    });
+    const responsiveSummary = responsivePayload.summary;
+    const finalExecutionStatus: ExecutionStatus =
+      cancelledDuringResp && primaryResult.executionStatus === 'completed'
+        ? 'cancelled'
+        : primaryResult.executionStatus;
+    const updatedModuleResults = [
+      ...primaryResult.moduleResults,
+      responsiveSummaryToModuleResult(responsiveSummary, input.responsive.captureScreenshots),
+    ];
+    const finalModuleOutcomes = computeUnifiedModuleOutcomes({
+      executionStatus: finalExecutionStatus,
+      coreSiteOutcome: primaryResult.siteOutcome,
+      coreInspectionCoverage: primaryResult.inspectionCoverage,
+      coreDetectedIssues: primaryResult.classificationCounts.detectedIssues,
+      corePotentialIssues: primaryResult.classificationCounts.potentialIssues,
+      accessibility: primaryResult.accessibilitySummary,
+      responsive: responsiveSummary,
+    });
+
+    return {
+      ...primaryResult,
+      executionStatus: finalExecutionStatus,
+      completedAt: new Date().toISOString(),
+      totalDurationMs: Date.now() - startedAtMs,
+      responsivePayload,
+      responsiveSummary,
+      responsiveScreenshots,
+      overallOutcome: finalModuleOutcomes.overallOutcome,
+      moduleOutcomes: finalModuleOutcomes,
+      moduleResults: updatedModuleResults,
+    };
   } catch (error: unknown) {
     const completedAtMs = Date.now();
     const message = sanitizeEvidenceText(error instanceof Error ? error.message : String(error));
@@ -780,6 +1043,12 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       accessibilitySummary: null,
       accessibilityPageBundle: null,
       elementScreenshots: [],
+      responsivePayload: null,
+      responsiveSummary: null,
+      responsivePrimaryBundle: null,
+      responsiveScreenshots: [],
+      overallOutcome: null,
+      moduleOutcomes: null,
       moduleResults: [],
       engineError: {
         code: 'ENGINE_EXECUTION_ERROR',

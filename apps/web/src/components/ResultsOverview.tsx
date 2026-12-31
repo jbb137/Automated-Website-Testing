@@ -42,7 +42,7 @@ export function ResultsOverview({ run }: ResultsOverviewProps) {
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
           <div className="text-xs font-medium text-slate-500">
-            {isLegacy ? 'Recorded Findings (Legacy)' : 'Detected Website Issues'}
+            {isLegacy ? 'Recorded Findings (Legacy)' : 'Core Diagnostic Issues'}
           </div>
           <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900">
             {isLegacy ? run.findingCount : counts.detectedIssues}

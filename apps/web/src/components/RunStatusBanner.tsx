@@ -173,31 +173,112 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
     run.accessibilitySummary && run.accessibilitySummary.status !== 'not_run'
       ? run.accessibilitySummary
       : null;
+  const resp =
+    run.responsiveSummary && run.responsiveSummary.status !== 'not_run'
+      ? run.responsiveSummary
+      : null;
   const hasA11yViolations = a11y !== null && a11y.uniqueViolationRuleGroups > 0;
-  const coreLabel = hasA11yViolations && isPassed ? 'Core: Passed' : badge.label;
+  const hasRespIssues = resp !== null && resp.uniqueDetectedIssueGroups > 0;
+  const hasRespVerify = resp !== null && resp.uniqueNeedsVerificationGroups > 0;
+  const unified = run.overallOutcome ?? run.siteOutcome;
+  const hasOtherModuleEnabled = a11y !== null || resp !== null;
+  const unifiedIsIssues = unified === 'issues_found' || hasA11yViolations || hasRespIssues;
+  const unifiedIsInconclusive =
+    !unifiedIsIssues &&
+    (unified === 'inconclusive' ||
+      a11y?.status === 'partial' ||
+      a11y?.status === 'failed' ||
+      resp?.status === 'partial' ||
+      resp?.status === 'failed' ||
+      hasRespVerify);
+
+  const bannerContainerClass = unifiedIsIssues
+    ? 'border-amber-200 bg-amber-50/70'
+    : unifiedIsInconclusive
+      ? 'border-sky-200 bg-sky-50/70'
+      : containerClass;
+  const BannerIcon = unifiedIsIssues ? AlertTriangle : unifiedIsInconclusive ? AlertOctagon : Icon;
+  const bannerIconClass = unifiedIsIssues
+    ? 'text-amber-700'
+    : unifiedIsInconclusive
+      ? 'text-sky-700'
+      : iconClass;
+
+  const overallBadgeClass = unifiedIsIssues
+    ? 'bg-amber-50 text-amber-900 ring-amber-200'
+    : unifiedIsInconclusive
+      ? 'bg-sky-50 text-sky-900 ring-sky-200'
+      : 'bg-emerald-50 text-emerald-800 ring-emerald-200';
+  const overallLabel = unifiedIsIssues
+    ? hasOtherModuleEnabled
+      ? 'Overall: Issues Found'
+      : 'Issues Found'
+    : unifiedIsInconclusive
+      ? hasOtherModuleEnabled
+        ? 'Overall: Inconclusive'
+        : 'Inconclusive'
+      : hasOtherModuleEnabled
+        ? 'Overall: Passed'
+        : badge.label;
 
   return (
-    <div role="status" className={`rounded-xl border p-4 ${containerClass}`}>
+    <div role="status" className={`rounded-xl border p-4 ${bannerContainerClass}`}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
-          <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${iconClass}`} />
+          <BannerIcon className={`mt-0.5 h-5 w-5 shrink-0 ${bannerIconClass}`} />
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-semibold text-slate-900">{run.targetName}</span>
               <span
-                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${badge.className}`}
+                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${overallBadgeClass}`}
               >
-                {coreLabel}
+                {overallLabel}
               </span>
-              {a11y && hasA11yViolations && (
-                <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800 ring-1 ring-rose-200">
-                  A11y: {a11y.uniqueViolationRuleGroups} rule
-                  {a11y.uniqueViolationRuleGroups === 1 ? '' : 's'}
+              {hasOtherModuleEnabled && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${badge.className}`}
+                >
+                  Core: {badge.label}
                 </span>
               )}
-              {a11y && !hasA11yViolations && a11y.status === 'partial' && (
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
-                  A11y: Partial
+              {a11y && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${
+                    hasA11yViolations
+                      ? 'bg-rose-50 text-rose-800 ring-rose-200'
+                      : a11y.status === 'partial' || a11y.status === 'failed'
+                        ? 'bg-amber-50 text-amber-800 ring-amber-200'
+                        : 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                  }`}
+                >
+                  {hasA11yViolations
+                    ? `A11y: ${a11y.uniqueViolationRuleGroups} rule${a11y.uniqueViolationRuleGroups === 1 ? '' : 's'}`
+                    : a11y.status === 'partial'
+                      ? 'A11y: Partial'
+                      : a11y.status === 'failed'
+                        ? 'A11y: Unavailable'
+                        : 'A11y: 0 rules'}
+                </span>
+              )}
+              {resp && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${
+                    hasRespIssues
+                      ? 'bg-rose-50 text-rose-800 ring-rose-200'
+                      : resp.status === 'partial' || resp.status === 'failed' || hasRespVerify
+                        ? 'bg-amber-50 text-amber-800 ring-amber-200'
+                        : 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                  }`}
+                >
+                  {hasRespIssues
+                    ? `Resp: ${resp.uniqueDetectedIssueGroups} issue${resp.uniqueDetectedIssueGroups === 1 ? '' : 's'}`
+                    : resp.status === 'partial'
+                      ? 'Resp: Partial'
+                      : resp.status === 'failed'
+                        ? 'Resp: Unavailable'
+                        : hasRespVerify
+                          ? `Resp: ${resp.uniqueNeedsVerificationGroups} verify`
+                          : 'Resp: 0 issues'}
                 </span>
               )}
               <span
@@ -212,7 +293,9 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-700">
-              {run.coverageSummary ?? fallbackMessage}
+              {run.moduleOutcomes?.overallSummary
+                ? run.moduleOutcomes.overallSummary
+                : (run.coverageSummary ?? fallbackMessage)}
             </p>
           </div>
         </div>

@@ -5,6 +5,7 @@ import {
   Gauge,
   History,
   Image,
+  MonitorSmartphone,
   Play,
   ScanSearch,
   Settings,
@@ -12,7 +13,7 @@ import {
 import type { HealthResponse } from '@sitelens/shared';
 import { HealthIndicator } from './HealthIndicator.js';
 
-export type ActiveRoute = 'scan' | 'accessibility' | 'history';
+export type ActiveRoute = 'scan' | 'accessibility' | 'responsive' | 'history';
 
 interface SidebarProps {
   activeRoute: ActiveRoute;
@@ -49,7 +50,7 @@ export function Sidebar({
         </div>
         <div>
           <div className="text-sm font-bold tracking-tight text-slate-900">SiteLens QA</div>
-          <div className="text-[11px] font-medium text-teal-700">Local Alpha · Phase 3A</div>
+          <div className="text-[11px] font-medium text-teal-700">Local Alpha · Phase 3B.1</div>
         </div>
       </div>
 
@@ -82,6 +83,18 @@ export function Sidebar({
             >
               <Accessibility className="h-4 w-4 shrink-0" />
               <span>Accessibility</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('responsive')}
+              className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
+                activeRoute === 'responsive'
+                  ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-200/80'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <MonitorSmartphone className="h-4 w-4 shrink-0" />
+              <span>Responsive</span>
             </button>
             <button
               type="button"

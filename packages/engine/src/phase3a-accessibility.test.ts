@@ -442,4 +442,33 @@ describe('Phase 3A — Automated Accessibility Testing', () => {
     expect(followup.accessibilitySummary?.status).toBe('completed');
     expect(followup.accessibilitySummary?.uniqueViolationRuleGroups).toBe(0);
   });
+
+  it('Phase 3B.1 regression: skips empty auxiliary iframes, keeps genuine same-origin iframe defect with frame identity', async () => {
+    const res = await runWebsiteScan({
+      targetUrl: `${demoSite.origin}/a11y/iframes`,
+      urlPolicy: 'allow_demo_origin',
+      observationWindowMs: 80,
+      accessibility: defaultAccessibilityConfig({ enabled: true, profile: 'wcag22aa' }),
+    });
+    expect(res.executionStatus).toBe('completed');
+    expect(res.accessibilitySummary?.emptyFramesSkipped).toBeGreaterThanOrEqual(2);
+    expect(res.accessibilitySummary?.inaccessibleFramesSkipped).toBeGreaterThanOrEqual(1);
+
+    const groups = res.accessibilityPayload?.groups ?? [];
+    const violationRules = groups.filter((g) => g.bucket === 'violation').map((g) => g.ruleId);
+    // Must NOT emit false-positive document-title or html-has-lang from empty auxiliary iframes!
+    expect(violationRules).not.toContain('document-title');
+    expect(violationRules).not.toContain('html-has-lang');
+    // Must STILL detect real image-alt violation inside meaningful same-origin iframe with identity!
+    const imgGroup = groups.find((g) => g.ruleId === 'image-alt' && g.bucket === 'violation');
+    expect(imgGroup).toBeDefined();
+    const el = imgGroup?.elements[0];
+    expect(el?.frameContext).toBe('iframe_same_origin');
+    expect(el?.frameSelector).toContain('meaningful-card');
+    expect(el?.frameTitle).toBe('Embedded product preview');
+    expect(el?.frameUrl).toContain('/a11y/assets/iframe-faulty.html');
+    // Unified overall outcome MUST reflect accessibility defect even though core checks passed!
+    expect(res.siteOutcome).toBe('passed');
+    expect(res.overallOutcome).toBe('issues_found');
+  });
 });

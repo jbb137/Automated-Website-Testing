@@ -313,11 +313,19 @@ export function buildAccessibilityRuleFingerprint(
     .slice(0, 16);
 }
 
+export interface FrameIdentityMeta {
+  frameUrl?: string | null;
+  frameSelector?: string | null;
+  frameIndex?: number | null;
+  frameTitle?: string | null;
+}
+
 export function mapAxeRuleResult(
   rule: AxeResult,
   rawBucket: 'violation' | 'incomplete',
   pageUrl: string,
   frameContext: 'main' | 'iframe_same_origin',
+  frameMeta?: FrameIdentityMeta,
 ): MappedRuleFinding {
   const redactedPage = redactSensitiveUrl(pageUrl);
   const wcag = extractWcagMetadata(rule.tags);
@@ -359,17 +367,36 @@ export function mapAxeRuleResult(
     exampleHtml: null,
   };
 
+  const frameSelector = frameMeta?.frameSelector ?? null;
+  const frameIndex = frameMeta?.frameIndex ?? null;
+  const frameTitle = frameMeta?.frameTitle
+    ? sanitizeEvidenceText(frameMeta.frameTitle).slice(0, 120)
+    : null;
+  const frameUrl = frameMeta?.frameUrl ? redactSensitiveUrl(frameMeta.frameUrl) : null;
+  const framePrefix =
+    frameContext === 'iframe_same_origin'
+      ? frameSelector
+        ? `${frameSelector} -> `
+        : frameIndex !== null
+          ? `iframe[${frameIndex}] -> `
+          : 'iframe -> '
+      : '';
+
   const elements: AccessibilityElementOccurrence[] = rule.nodes.map((node) => {
     const formatted = formatTarget(node.target);
     const checks = [...node.any, ...node.all, ...node.none];
     return {
       pageUrl: redactedPage,
       selector: formatted.selector,
-      targetPath: formatted.targetPath,
+      targetPath: `${framePrefix}${formatted.targetPath}`.slice(0, 320),
       htmlExcerpt: sanitizeHtmlExcerpt(node.html ?? ''),
       failureSummary: sanitizeEvidenceText(node.failureSummary ?? '').slice(0, 400),
       checkDetails: collectCheckDetails(node),
       frameContext,
+      frameUrl,
+      frameSelector,
+      frameIndex,
+      frameTitle,
       shadowDom: formatted.shadowDom,
       boundingBox: null,
       elementArtifactId: null,

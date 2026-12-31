@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   defaultAccessibilityConfig,
+  defaultResponsiveConfig,
   type AccessibilityConfig,
   type CrawlConfig,
   type DemoTarget,
   type DemoTargetId,
   type HealthResponse,
   type MultiPageFixtureId,
+  type ResponsiveConfig,
   type RunRecord,
   type RunSummary,
 } from '@sitelens/shared';
@@ -25,6 +27,7 @@ import {
   fetchTargets,
 } from './lib/api.js';
 import { AccessibilityPage } from './pages/AccessibilityPage.js';
+import { ResponsivePage } from './pages/ResponsivePage.js';
 import { RunHistory } from './pages/RunHistory.js';
 import { ScanWorkspace } from './pages/ScanWorkspace.js';
 
@@ -68,6 +71,9 @@ export function App() {
   const [crawlConfig, setCrawlConfig] = useState<CrawlConfig>(DEFAULT_CRAWL_CONFIG);
   const [accessibilityConfig, setAccessibilityConfig] = useState<AccessibilityConfig>(() =>
     defaultAccessibilityConfig({ enabled: false, profile: 'wcag22aa' }),
+  );
+  const [responsiveConfig, setResponsiveConfig] = useState<ResponsiveConfig>(() =>
+    defaultResponsiveConfig({ enabled: false }),
   );
 
   const [runs, setRuns] = useState<RunSummary[]>([]);
@@ -207,15 +213,22 @@ export function App() {
     try {
       let created: RunRecord;
       const a11yOpt = accessibilityConfig.enabled ? accessibilityConfig : undefined;
+      const respOpt = responsiveConfig.enabled ? responsiveConfig : undefined;
       if (scanMode === 'demo') {
-        created = await createDemoRun(selectedTargetId, a11yOpt);
+        created = await createDemoRun(selectedTargetId, a11yOpt, respOpt);
       } else if (scanMode === 'url') {
-        created = await createExternalUrlRun(externalUrl.trim(), true, a11yOpt);
+        created = await createExternalUrlRun(externalUrl.trim(), true, a11yOpt, respOpt);
         setAuthorizationChecked(false);
       } else if (crawlSourceMode === 'fixture') {
-        created = await createCrawlFixtureRun(crawlFixtureId, crawlConfig, a11yOpt);
+        created = await createCrawlFixtureRun(crawlFixtureId, crawlConfig, a11yOpt, respOpt);
       } else {
-        created = await createCrawlExternalRun(externalUrl.trim(), true, crawlConfig, a11yOpt);
+        created = await createCrawlExternalRun(
+          externalUrl.trim(),
+          true,
+          crawlConfig,
+          a11yOpt,
+          respOpt,
+        );
         setAuthorizationChecked(false);
       }
       setActiveRun(created);
@@ -273,6 +286,58 @@ export function App() {
     } catch (error: unknown) {
       setActionError(
         error instanceof Error ? error.message : 'Failed to start accessibility crawl fixture.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleLaunchRespDemoFixture = async (targetId: DemoTargetId) => {
+    setActionError(null);
+    setConflictRunId(null);
+    setIsCancelling(false);
+    setIsSubmitting(true);
+    try {
+      const enabledResp: ResponsiveConfig = { ...responsiveConfig, enabled: true };
+      const targetMeta = targets.find((t) => t.id === targetId);
+      const a11yOpt = targetMeta?.isAccessibilityFixture
+        ? { ...accessibilityConfig, enabled: true }
+        : undefined;
+      setResponsiveConfig(enabledResp);
+      if (a11yOpt) setAccessibilityConfig(a11yOpt);
+      setScanMode('demo');
+      setSelectedTargetId(targetId);
+      const created = await createDemoRun(targetId, a11yOpt, enabledResp);
+      setActiveRun(created);
+      setActiveRoute('responsive');
+      void refreshHistory();
+    } catch (error: unknown) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to start responsive fixture scan.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleLaunchRespCrawlFixture = async (fixtureId: MultiPageFixtureId) => {
+    setActionError(null);
+    setConflictRunId(null);
+    setIsCancelling(false);
+    setIsSubmitting(true);
+    try {
+      const enabledResp: ResponsiveConfig = { ...responsiveConfig, enabled: true };
+      setResponsiveConfig(enabledResp);
+      setScanMode('crawl');
+      setCrawlSourceMode('fixture');
+      setCrawlFixtureId(fixtureId);
+      const created = await createCrawlFixtureRun(fixtureId, crawlConfig, undefined, enabledResp);
+      setActiveRun(created);
+      setActiveRoute('responsive');
+      void refreshHistory();
+    } catch (error: unknown) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to start responsive crawl fixture.',
       );
     } finally {
       setIsSubmitting(false);
@@ -391,6 +456,8 @@ export function App() {
               onCrawlConfigChange={setCrawlConfig}
               accessibilityConfig={accessibilityConfig}
               onAccessibilityConfigChange={setAccessibilityConfig}
+              responsiveConfig={responsiveConfig}
+              onResponsiveConfigChange={setResponsiveConfig}
               externalScanEnabled={health?.externalScanEnabled ?? false}
               siteCrawlEnabled={health?.siteCrawlEnabled ?? false}
               externalScanLimits={health?.externalScanLimits ?? null}
@@ -427,6 +494,32 @@ export function App() {
               }}
               onLaunchCrawlFixture={(id) => {
                 void handleLaunchA11yCrawlFixture(id);
+              }}
+              onOpenRunById={(id) => {
+                void handleOpenRunById(id, true);
+              }}
+              onCancelScan={() => {
+                void handleCancelScan();
+              }}
+              onGoToNewScan={() => setActiveRoute('scan')}
+              isScanning={isScanning}
+              isSubmitting={isSubmitting}
+              isCancelling={isCancelling}
+              apiOnline={apiOnline}
+              demoSiteAvailable={health?.demoSiteAvailable ?? false}
+            />
+          ) : activeRoute === 'responsive' ? (
+            <ResponsivePage
+              targets={targets}
+              runs={runs}
+              activeRun={activeRun}
+              responsiveConfig={responsiveConfig}
+              onResponsiveConfigChange={setResponsiveConfig}
+              onLaunchDemoFixture={(id) => {
+                void handleLaunchRespDemoFixture(id);
+              }}
+              onLaunchCrawlFixture={(id) => {
+                void handleLaunchRespCrawlFixture(id);
               }}
               onOpenRunById={(id) => {
                 void handleOpenRunById(id, true);

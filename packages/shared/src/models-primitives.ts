@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+export const SiteOutcomeSchema = z.enum(['passed', 'issues_found', 'inconclusive']);
+export type SiteOutcome = z.infer<typeof SiteOutcomeSchema>;
+
 export const RedirectHopSchema = z.object({
   fromUrl: z.string().min(1),
   toUrl: z.string().min(1),
