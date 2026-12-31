@@ -96,7 +96,12 @@ describe('Phase 3B.1 — Responsive Testing & Multi-Viewport Analysis', () => {
     expect(mobileCell?.detectedIssueCount ?? 0).toBeGreaterThanOrEqual(1);
     expect(mobileCell?.overlayBoxes.length ?? 0).toBeGreaterThanOrEqual(1);
 
-    const checkIds = new Set((res.responsivePayload?.groups ?? []).map((g) => g.checkId));
+    const checkIds = new Set(
+      (res.responsivePayload?.groups ?? []).flatMap((g) => [
+        g.checkId,
+        ...g.relatedObservations.map((r) => r.checkId),
+      ]),
+    );
     expect(checkIds.has('horizontal_overflow')).toBe(true);
     expect(checkIds.has('oversized_element')).toBe(true);
     expect(checkIds.has('clipped_content')).toBe(true);

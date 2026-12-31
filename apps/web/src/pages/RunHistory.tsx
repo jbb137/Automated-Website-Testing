@@ -148,6 +148,11 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                               No Resp
                             </span>
                           )}
+                          {run.scanStrategy && (
+                            <span className="inline-flex whitespace-nowrap rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-slate-200 capitalize">
+                              {run.scanStrategy}
+                            </span>
+                          )}
                         </div>
                         <div className="max-w-[300px] truncate font-mono text-[11px] text-slate-500">
                           {run.targetUrl}
@@ -160,6 +165,9 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                             {run.uniqueBrokenLinks === 1 ? '' : 's'}
                             {run.findingGroupCounts
                               ? ` · ${run.findingGroupCounts.detectedIssueGroups} issue group${run.findingGroupCounts.detectedIssueGroups === 1 ? '' : 's'}`
+                              : ''}
+                            {run.requestsUsed !== null && run.maxRequests !== null
+                              ? ` · ${run.requestsUsed.toLocaleString()}/${run.maxRequests.toLocaleString()} req`
                               : ''}
                           </div>
                         )}

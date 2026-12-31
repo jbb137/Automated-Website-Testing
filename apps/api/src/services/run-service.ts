@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import {
   A11Y_MULTI_PAGE_DEMO_TARGET,
   DEFAULT_EXTERNAL_SCAN_LIMITS,
+  HEAVY_MULTI_PAGE_DEMO_TARGET,
   MULTI_PAGE_DEMO_TARGET,
   RESPONSIVE_MULTI_PAGE_DEMO_TARGET,
+  SCAN_STRATEGY_DEFAULTS,
   countClassifications,
   countSeverities,
   emptyClassificationCounts,
@@ -30,6 +32,7 @@ import {
   type RunRecord,
   type RunSummary,
   type ScanLimitsSnapshot,
+  type ScanPlanRequest,
 } from '@sitelens/shared';
 import {
   DEFAULT_DEMO_OBSERVATION_MS,
@@ -182,6 +185,7 @@ export class RunService {
     targetId: DemoTargetId,
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
+    _scanPlan?: ScanPlanRequest,
   ): Promise<RunRecord> {
     this.assertNoActiveRun();
 
@@ -247,6 +251,9 @@ export class RunService {
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
+      scanPlanRequested: null,
+      moduleCoverageSummaries: [],
+      resourceAccounting: null,
       artifacts: [],
       engineError: null,
     };
@@ -279,6 +286,7 @@ export class RunService {
     authorized: boolean,
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
+    _scanPlan?: ScanPlanRequest,
   ): Promise<RunRecord> {
     if (!this.externalScanEnabled) {
       throw new HttpError(
@@ -368,6 +376,9 @@ export class RunService {
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
+      scanPlanRequested: null,
+      moduleCoverageSummaries: [],
+      resourceAccounting: null,
       artifacts: [],
       engineError: null,
     };
@@ -399,12 +410,14 @@ export class RunService {
     config: CrawlConfig,
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
+    scanPlan?: ScanPlanRequest,
   ): Promise<RunRecord> {
     this.assertNoActiveRun();
     if (
       fixtureId !== 'multipage-demo' &&
       fixtureId !== 'a11y-multipage-demo' &&
-      fixtureId !== 'responsive-multipage-demo'
+      fixtureId !== 'responsive-multipage-demo' &&
+      fixtureId !== 'heavy-multipage-demo'
     ) {
       throw new HttpError(400, 'INVALID_FIXTURE', `Unknown crawl fixture: ${fixtureId}`);
     }
@@ -413,9 +426,19 @@ export class RunService {
         ? A11Y_MULTI_PAGE_DEMO_TARGET
         : fixtureId === 'responsive-multipage-demo'
           ? RESPONSIVE_MULTI_PAGE_DEMO_TARGET
-          : MULTI_PAGE_DEMO_TARGET;
+          : fixtureId === 'heavy-multipage-demo'
+            ? HEAVY_MULTI_PAGE_DEMO_TARGET
+            : MULTI_PAGE_DEMO_TARGET;
     const startUrl = resolveMultiPageFixtureUrl(this.demoSiteOrigin, fixtureId);
-    const limits = resolveCrawlLimitsSnapshot(config, { isDemoFixture: true });
+    const stratDefaults = scanPlan?.strategy ? SCAN_STRATEGY_DEFAULTS[scanPlan.strategy] : null;
+    const limits = resolveCrawlLimitsSnapshot(config, {
+      isDemoFixture: true,
+      budgetOverride: scanPlan?.budgetOverride,
+      strategyMaxRequests: stratDefaults?.maxRequests,
+      strategyMaxTransferBytes: stratDefaults?.maxTransferBytes,
+      strategyMaxCrawlDurationMs: stratDefaults?.maxCrawlDurationMs,
+      strategyMaxScreenshotBytes: stratDefaults?.maxTotalScreenshotBytes,
+    });
     const runId = randomUUID();
     const createdAt = new Date().toISOString();
 
@@ -470,6 +493,9 @@ export class RunService {
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
+      scanPlanRequested: null,
+      moduleCoverageSummaries: [],
+      resourceAccounting: null,
       artifacts: [],
       engineError: null,
     };
@@ -493,6 +519,7 @@ export class RunService {
       this.activeAbortController.signal,
       accessibility,
       responsive,
+      scanPlan,
     );
     return initialRun;
   }
@@ -503,6 +530,7 @@ export class RunService {
     config: CrawlConfig,
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
+    scanPlan?: ScanPlanRequest,
   ): Promise<RunRecord> {
     if (!this.externalScanEnabled || !this.siteCrawlEnabled) {
       throw new HttpError(
@@ -520,7 +548,15 @@ export class RunService {
     }
     this.assertNoActiveRun();
 
-    const limits = resolveCrawlLimitsSnapshot(config, { isDemoFixture: false });
+    const stratDefaults = scanPlan?.strategy ? SCAN_STRATEGY_DEFAULTS[scanPlan.strategy] : null;
+    const limits = resolveCrawlLimitsSnapshot(config, {
+      isDemoFixture: false,
+      budgetOverride: scanPlan?.budgetOverride,
+      strategyMaxRequests: stratDefaults?.maxRequests,
+      strategyMaxTransferBytes: stratDefaults?.maxTransferBytes,
+      strategyMaxCrawlDurationMs: stratDefaults?.maxCrawlDurationMs,
+      strategyMaxScreenshotBytes: stratDefaults?.maxTotalScreenshotBytes,
+    });
     const validation = await validateExternalUrlWithDns(rawUrl, {
       allowedPorts: limits.allowedPorts,
       lookupFn: this.lookupFn,
@@ -587,6 +623,9 @@ export class RunService {
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
+      scanPlanRequested: null,
+      moduleCoverageSummaries: [],
+      resourceAccounting: null,
       artifacts: [],
       engineError: null,
     };
@@ -610,6 +649,7 @@ export class RunService {
       this.activeAbortController.signal,
       accessibility,
       responsive,
+      scanPlan,
     );
     return initialRun;
   }
@@ -623,6 +663,7 @@ export class RunService {
     abortSignal: AbortSignal,
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
+    scanPlan?: ScanPlanRequest,
   ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
@@ -646,6 +687,7 @@ export class RunService {
         config,
         accessibility,
         responsive,
+        scanPlan,
         isDemoFixture,
         respectRobotsTxt: true,
         lookupFn: this.lookupFn,
@@ -828,6 +870,9 @@ export class RunService {
         overallOutcome: crawlResult.overallOutcome,
         moduleOutcomes: crawlResult.moduleOutcomes,
         moduleResults: crawlResult.moduleResults,
+        scanPlanRequested: crawlResult.scanPlanRequested,
+        moduleCoverageSummaries: crawlResult.moduleCoverageSummaries,
+        resourceAccounting: crawlResult.resourceAccounting,
         engineError: crawlResult.engineError,
       };
       await this.repository.updateRun(finalRun);
@@ -1035,6 +1080,7 @@ export class RunService {
         overallOutcome: engineResult.overallOutcome,
         moduleOutcomes: engineResult.moduleOutcomes,
         moduleResults: engineResult.moduleResults,
+        resourceAccounting: engineResult.resourceAccounting,
         artifacts,
         engineError: engineResult.engineError,
       };

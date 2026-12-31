@@ -11,6 +11,7 @@ import {
   type ResponsiveConfig,
   type RunRecord,
   type RunSummary,
+  type ScanPlanRequest,
 } from '@sitelens/shared';
 import type { CrawlSourceMode, ScanMode } from './components/ScanLauncher.js';
 import { Sidebar, type ActiveRoute } from './components/Sidebar.js';
@@ -75,6 +76,10 @@ export function App() {
   const [responsiveConfig, setResponsiveConfig] = useState<ResponsiveConfig>(() =>
     defaultResponsiveConfig({ enabled: false }),
   );
+  const [scanPlan, setScanPlan] = useState<ScanPlanRequest>({
+    strategy: 'balanced',
+    prioritizeSecondaryBudget: true,
+  });
 
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -220,7 +225,13 @@ export function App() {
         created = await createExternalUrlRun(externalUrl.trim(), true, a11yOpt, respOpt);
         setAuthorizationChecked(false);
       } else if (crawlSourceMode === 'fixture') {
-        created = await createCrawlFixtureRun(crawlFixtureId, crawlConfig, a11yOpt, respOpt);
+        created = await createCrawlFixtureRun(
+          crawlFixtureId,
+          crawlConfig,
+          a11yOpt,
+          respOpt,
+          scanPlan,
+        );
       } else {
         created = await createCrawlExternalRun(
           externalUrl.trim(),
@@ -228,6 +239,7 @@ export function App() {
           crawlConfig,
           a11yOpt,
           respOpt,
+          scanPlan,
         );
         setAuthorizationChecked(false);
       }
@@ -458,6 +470,8 @@ export function App() {
               onAccessibilityConfigChange={setAccessibilityConfig}
               responsiveConfig={responsiveConfig}
               onResponsiveConfigChange={setResponsiveConfig}
+              scanPlan={scanPlan}
+              onScanPlanChange={setScanPlan}
               externalScanEnabled={health?.externalScanEnabled ?? false}
               siteCrawlEnabled={health?.siteCrawlEnabled ?? false}
               externalScanLimits={health?.externalScanLimits ?? null}

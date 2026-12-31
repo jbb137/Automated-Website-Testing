@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAccessibilityFixtureHandler } from './accessibility.js';
+import { createHeavyFixtureHandler } from './heavy.js';
 import { createMultiPageFixtureHandler } from './multipage.js';
 import { createResponsiveFixtureHandler } from './responsive.js';
 
@@ -80,6 +81,7 @@ function handleRequest(
   multiPageHandler: ReturnType<typeof createMultiPageFixtureHandler>['handle'],
   a11yHandler: ReturnType<typeof createAccessibilityFixtureHandler>['handle'],
   responsiveHandler: ReturnType<typeof createResponsiveFixtureHandler>['handle'],
+  heavyHandler: ReturnType<typeof createHeavyFixtureHandler>['handle'],
   req: IncomingMessage,
   res: ServerResponse,
 ): void {
@@ -105,6 +107,10 @@ function handleRequest(
   }
 
   if (responsiveHandler(req, res, requestUrl)) {
+    return;
+  }
+
+  if (heavyHandler(req, res, requestUrl)) {
     return;
   }
 
@@ -166,6 +172,7 @@ export async function startDemoSiteServer(
   const multiPageFixture = createMultiPageFixtureHandler();
   const a11yFixture = createAccessibilityFixtureHandler();
   const responsiveFixture = createResponsiveFixtureHandler();
+  const heavyFixture = createHeavyFixtureHandler();
 
   const server = createServer((req, res) => {
     handleRequest(
@@ -173,6 +180,7 @@ export async function startDemoSiteServer(
       multiPageFixture.handle,
       a11yFixture.handle,
       responsiveFixture.handle,
+      heavyFixture.handle,
       req,
       res,
     );

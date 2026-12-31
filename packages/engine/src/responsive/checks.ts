@@ -9,6 +9,7 @@ import {
   sanitizeEvidenceText,
   type FindingClassification,
   type FindingSeverity,
+  type RelatedResponsiveObservation,
   type ResponsiveBoundingBox,
   type ResponsiveCheckId,
   type ResponsiveGeometrySnapshot,
@@ -37,6 +38,8 @@ export interface RawResponsiveObservation {
   cssProperties: Record<string, string>;
   observation: string;
   overlayKind: ResponsiveOverlayBox['kind'] | null;
+  relatedObservations: RelatedResponsiveObservation[];
+  noiseCategory: string | null;
 }
 
 export interface ResponsivePageCheckResult {
@@ -70,10 +73,13 @@ interface RawBrowserPayload {
     cssProperties: Record<string, string>;
     observation: string;
     overlayKind: ResponsiveOverlayBox['kind'] | null;
+    relatedObservations?: RelatedResponsiveObservation[];
+    noiseCategory?: string | null;
   }>;
   inspectedNodeCount: number;
   nodeCapReached: boolean;
   overlapPairCapReached: boolean;
+  compositePatternsSkipped: number;
 }
 
 export async function collectResponsivePageAnalysis(
@@ -429,9 +435,63 @@ export async function collectResponsivePageAnalysis(
         }
       }
 
+      const getCompositeHref = (el) => {
+        if (el.tagName.toLowerCase() === 'a' && el.hasAttribute('href')) {
+          return (el.getAttribute('href') || '').trim().split('#')[0];
+        }
+        const closestA = el.closest('a[href]');
+        if (closestA) return (closestA.getAttribute('href') || '').trim().split('#')[0];
+        return null;
+      };
+
+      const isCompositeCardLinkPattern = (aEl, bEl) => {
+        const aHref = getCompositeHref(aEl);
+        const bHref = getCompositeHref(bEl);
+        if (aHref && bHref && aHref === bHref) return true;
+        // Stretched-link overlay pattern: absolute/full-card anchor pointing at same card wrapper as an image.
+        const aTag = aEl.tagName.toLowerCase();
+        const bTag = bEl.tagName.toLowerCase();
+        const anchor = aTag === 'a' ? aEl : bTag === 'a' ? bEl : null;
+        const other = anchor === aEl ? bEl : aEl;
+        if (anchor && other) {
+          const otherTag = other.tagName.toLowerCase();
+          if (otherTag === 'img' || otherTag === 'picture' || otherTag === 'svg') {
+            const common = aEl.parentElement && aEl.parentElement.parentElement;
+            if (common && common.contains(other) && common.querySelectorAll('a[href]').length === 1) {
+              return true;
+            }
+          }
+        }
+        return false;
+      };
+
       // Report document-level horizontal overflow once per page-profile.
+      // Correlate the primary culprit oversized element under relatedObservations instead of double-counting it.
       if (overflowXpx > 0) {
-        const primaryCulprit = overflowCulprits.sort((a, b) => b.overflowAmt - a.overflowAmt)[0] || null;
+        const sortedCulprits = [...overflowCulprits].sort((a, b) => b.overflowAmt - a.overflowAmt);
+        const primaryCulprit = sortedCulprits[0] || null;
+        const primaryRelated = [];
+        const absorbedPrimary =
+          primaryCulprit && Math.abs(primaryCulprit.overflowAmt - overflowXpx) <= 4
+            ? primaryCulprit
+            : null;
+        if (absorbedPrimary) {
+          primaryRelated.push({
+            checkId: absorbedPrimary.hasLongToken ? 'unbroken_text_overflow' : 'oversized_element',
+            selector: absorbedPrimary.sel,
+            boundingBox: boxOf(absorbedPrimary.rect),
+            measuredOverflowPx: absorbedPrimary.overflowAmt,
+            cssProperties: {
+              width: absorbedPrimary.style.width,
+              minWidth: absorbedPrimary.style.minWidth,
+              maxWidth: absorbedPrimary.style.maxWidth,
+              overflowWrap: absorbedPrimary.style.overflowWrap,
+            },
+            observation: absorbedPrimary.sel + ' width ' + round(absorbedPrimary.rect.width) + 'px exceeds viewport ' + round(effectiveVpW) + 'px by ' + absorbedPrimary.overflowAmt + 'px.',
+            reason: 'Correlated with root document horizontal overflow on the same page and viewport (delta <= 4px).',
+          });
+        }
+
         observations.unshift({
           checkId: 'horizontal_overflow',
           classification: 'detected_issue',
@@ -455,10 +515,38 @@ export async function collectResponsivePageAnalysis(
             ? 'Root overflow +' + overflowXpx + 'px; widest extending element: ' + primaryCulprit.sel + ' (+' + primaryCulprit.overflowAmt + 'px).'
             : 'Root overflow +' + overflowXpx + 'px (scrollWidth ' + round(maxDocW) + 'px vs viewport ' + round(effectiveVpW) + 'px).',
           overlayKind: 'overflow',
+          relatedObservations: primaryRelated,
+          noiseCategory: null,
         });
 
-        // Report distinct oversized elements (capped at 6 per page-profile).
-        for (const c of overflowCulprits.slice(0, 6)) {
+        // Report independent secondary oversized elements not already absorbed as the primary culprit (capped at 6).
+        // Non-media descendants strictly inside the absorbed primary container share its overflow root cause.
+        for (const c of sortedCulprits.slice(0, 6)) {
+          if (absorbedPrimary && c.sel === absorbedPrimary.sel) continue;
+          if (
+            absorbedPrimary &&
+            absorbedPrimary.el.contains(c.el) &&
+            c.overflowAmt <= absorbedPrimary.overflowAmt &&
+            c.tag !== 'img' &&
+            c.tag !== 'svg' &&
+            c.tag !== 'table'
+          ) {
+            primaryRelated.push({
+              checkId: c.hasLongToken ? 'unbroken_text_overflow' : 'oversized_element',
+              selector: c.sel,
+              boundingBox: boxOf(c.rect),
+              measuredOverflowPx: c.overflowAmt,
+              cssProperties: {
+                width: c.style.width,
+                minWidth: c.style.minWidth,
+                maxWidth: c.style.maxWidth,
+                overflowWrap: c.style.overflowWrap,
+              },
+              observation: c.sel + ' width ' + round(c.rect.width) + 'px inherits overflow from ' + absorbedPrimary.sel + '.',
+              reason: 'Descendant block inside the primary overflowing container.',
+            });
+            continue;
+          }
           const isUnbroken = c.hasLongToken;
           observations.push({
             checkId: isUnbroken ? 'unbroken_text_overflow' : 'oversized_element',
@@ -490,6 +578,8 @@ export async function collectResponsivePageAnalysis(
             },
             observation: c.sel + ' width ' + round(c.rect.width) + 'px exceeds viewport ' + round(effectiveVpW) + 'px by ' + c.overflowAmt + 'px.',
             overlayKind: 'overflow',
+            relatedObservations: [],
+            noiseCategory: null,
           });
         }
       }
@@ -497,6 +587,7 @@ export async function collectResponsivePageAnalysis(
       // Conservative bounded pairwise overlap check with hit-testing verification.
       let overlapPairsChecked = 0;
       let overlapPairCapReached = false;
+      let compositePatternsSkipped = 0;
       const reportedOverlapPairs = new Set();
       for (let i = 0; i < leafCandidates.length; i += 1) {
         const a = leafCandidates[i];
@@ -517,6 +608,12 @@ export async function collectResponsivePageAnalysis(
           overlapPairsChecked += 1;
           const smallerArea = Math.min(a.rect.width * a.rect.height, b.rect.width * b.rect.height);
           if ((iw * ih) / smallerArea < 0.1) continue;
+
+          // Exclude intentional same-destination composite card/stretched-link patterns.
+          if (isCompositeCardLinkPattern(a.el, b.el)) {
+            compositePatternsSkipped += 1;
+            continue;
+          }
 
           // Verify via hit-testing at intersection center that both elements stack visually.
           const cx = Math.max(0, Math.min(vpW - 1, ix1 + iw / 2));
@@ -552,6 +649,8 @@ export async function collectResponsivePageAnalysis(
             },
             observation: 'Intersection ' + round(iw) + '×' + round(ih) + 'px confirmed by elementsFromPoint().',
             overlayKind: 'overlap',
+            relatedObservations: [],
+            noiseCategory: 'suspected_layout_overlap',
           });
         }
         if (overlapPairCapReached) break;
@@ -598,6 +697,7 @@ export async function collectResponsivePageAnalysis(
         inspectedNodeCount: inspected.length,
         nodeCapReached,
         overlapPairCapReached,
+        compositePatternsSkipped,
       };
     })()`,
   )) as RawBrowserPayload;
@@ -611,6 +711,11 @@ export async function collectResponsivePageAnalysis(
   if (raw.overlapPairCapReached) {
     limitations.push(
       `Potential overlap comparison capped at ${maxOverlapPairs} candidate element pairs.`,
+    );
+  }
+  if (raw.compositePatternsSkipped > 0) {
+    limitations.push(
+      `Skipped ${raw.compositePatternsSkipped} intentional same-destination composite card/link overlap pattern(s).`,
     );
   }
 
@@ -635,6 +740,13 @@ export async function collectResponsivePageAnalysis(
     cssProperties: o.cssProperties,
     observation: sanitizeEvidenceText(o.observation).slice(0, 400),
     overlayKind: o.overlayKind,
+    relatedObservations: (o.relatedObservations ?? []).map((r) => ({
+      ...r,
+      selector: sanitizeEvidenceText(r.selector).slice(0, 300),
+      observation: sanitizeEvidenceText(r.observation).slice(0, 400),
+      reason: sanitizeEvidenceText(r.reason).slice(0, 300),
+    })),
+    noiseCategory: o.noiseCategory ?? null,
   }));
 
   const overlayBoxes: ResponsiveOverlayBox[] = [];

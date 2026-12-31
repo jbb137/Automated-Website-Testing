@@ -64,6 +64,11 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 - Chromium-only multi-viewport presets (`desktop` `1280×720`, `tablet` `768×1024`, `mobile` `390×844`, optional `small_mobile` `320×568`, custom viewport, max `4`/scan) with baseline-first crawl scheduling sharing `guard-proxy`, `CrawlBudget`, and `25 MB` screenshot cap.
 - Deterministic DOM/geometry checks (`horizontal_overflow`, `oversized_element`, `unbroken_text_overflow`, `fixed_control_overflow`, `clipped_content`, `potential_overlap`, `viewport_meta`), Fixtures A–F, active **Responsive** sidebar module with toggleable SVG overlays, and `npm run benchmark:responsive` (`21/21` + 4-way overhead + 1-vs-3 viewport comparisons).
 
+## Phase 3B.1.1 — Intelligent Scan Planning, Resource Management & Diagnostic Refinement _(Current)_
+
+- Unified `ScanPlan` (`Quick` / `Balanced` / `Comprehensive` / `Custom`), per-module coverage (`all_eligible`, `representative`, `explicit_urls`), deterministic budget reservations with redistribution, pre-scan workload estimator, and finite server hard limits (`4,000` req / `200 MB` / `900s` / `75 MB` shots).
+- Structured `ResourceAccounting`, post-responsive finalization fixes, `horizontal_overflow` primary/child correlation, composite card overlap refinement, `/heavy/` 8-page local fixture, and `npm run benchmark:resources`.
+
 ## Phase 3B.2+ — Cross-Browser, SQLite Persistence, Projects & Performance _(Next)_
 
 - Cross-browser testing support (Chromium, Firefox, WebKit) reusing Phase 3B.1 responsive contracts.

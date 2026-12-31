@@ -50,7 +50,7 @@ export function Sidebar({
         </div>
         <div>
           <div className="text-sm font-bold tracking-tight text-slate-900">SiteLens QA</div>
-          <div className="text-[11px] font-medium text-teal-700">Local Alpha · Phase 3B.1</div>
+          <div className="text-[11px] font-medium text-teal-700">Local Alpha · Phase 3B.1.1</div>
         </div>
       </div>
 

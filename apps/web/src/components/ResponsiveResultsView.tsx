@@ -305,6 +305,34 @@ export function ResponsiveResultsView({ run, isRunning = false }: ResponsiveResu
               </span>
             </div>
 
+            {g.relatedObservations.length > 0 && (
+              <div className="space-y-1.5 rounded-lg border border-sky-200 bg-sky-50/70 p-3">
+                <div className="text-[11px] font-semibold text-sky-950">
+                  Correlated Supporting Observations ({g.relatedObservations.length})
+                </div>
+                {g.relatedObservations.map((rel, rIdx) => (
+                  <div
+                    key={`${g.groupId}-rel-${rIdx}`}
+                    className="rounded border border-sky-200/80 bg-white px-2.5 py-2 text-[11px] text-slate-700"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-900">
+                        {checkIdLabel(rel.checkId)}
+                      </span>
+                      <code className="font-mono text-[10px] text-slate-900">{rel.selector}</code>
+                      {rel.measuredOverflowPx !== null && (
+                        <span className="font-mono text-[10px] font-semibold text-rose-800">
+                          +{rel.measuredOverflowPx}px
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-700">{rel.observation}</p>
+                    <p className="mt-0.5 text-[10px] text-slate-600">{rel.reason}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="space-y-2">
               <div className="text-[11px] font-semibold text-slate-800">
                 Page-Profile Occurrences ({g.occurrences.length}
@@ -358,7 +386,10 @@ export function ResponsiveResultsView({ run, isRunning = false }: ResponsiveResu
                     </div>
                   )}
                   {occ.htmlExcerpt && (
-                    <pre className="overflow-x-auto rounded bg-slate-50 p-2 font-mono text-[10px] text-slate-800">
+                    <pre
+                      tabIndex={0}
+                      className="overflow-x-auto rounded bg-slate-50 p-2 font-mono text-[10px] text-slate-800 focus:outline-2 focus:outline-teal-600"
+                    >
                       {occ.htmlExcerpt}
                     </pre>
                   )}

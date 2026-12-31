@@ -134,6 +134,8 @@ export function buildResponsiveRunPayload(
             affectedViewports: [],
             occurrences: [],
             occurrencesTruncated: false,
+            relatedObservations: [],
+            noiseCategory: obs.noiseCategory ?? null,
             limitations: [],
             browserEngine,
             browserVersion,
@@ -161,6 +163,16 @@ export function buildResponsiveRunPayload(
       }
       if (obs.classification === 'detected_issue') {
         affectedPagesSet.add(c.pageUrl);
+      }
+      if (obs.relatedObservations.length > 0) {
+        for (const rel of obs.relatedObservations) {
+          const exists = entry.group.relatedObservations.some(
+            (x) => x.checkId === rel.checkId && x.selector === rel.selector,
+          );
+          if (!exists && entry.group.relatedObservations.length < 20) {
+            entry.group.relatedObservations.push(rel);
+          }
+        }
       }
       if (entry.group.occurrences.length < RESPONSIVE_MAX_ELEMENTS_PER_GROUP) {
         entry.group.occurrences.push(

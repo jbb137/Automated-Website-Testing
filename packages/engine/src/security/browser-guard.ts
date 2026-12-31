@@ -170,6 +170,7 @@ export async function attachBrowserSecurityGuards(
     if (isTopLevel) {
       topLevelPolicyBlocked = true;
     }
+    options.budget?.recordBrowserBlocked();
     options.onPolicyBlock({
       reasonCode,
       message,
@@ -241,6 +242,10 @@ export async function attachBrowserSecurityGuards(
     }
 
     const method = request.method().toUpperCase();
+    options.budget?.recordRoutedRequestAttempt();
+    if (isTopLevelNavigation) {
+      options.budget?.recordTopLevelNavigationAttempt();
+    }
     if (!allowedMethods.has(method)) {
       options.onLimitation({
         code: 'HTTP_METHOD_BLOCKED',
@@ -260,31 +265,8 @@ export async function attachBrowserSecurityGuards(
       return;
     }
 
-    if (!tryConsumeBudgetRequest()) {
-      if (!requestLimitReached) {
-        requestLimitReached = true;
-        const limitValue = options.budget ? options.budget.maxRequests : limits.maxRequests;
-        options.onLimitation({
-          code: 'REQUEST_LIMIT_REACHED',
-          message: `Scan reached the maximum limit of ${limitValue} outgoing requests.`,
-          count: options.budget ? options.budget.getStats().requestsUsed : outgoingRequests,
-        });
-      }
-      await blockRoute(
-        route,
-        'REQUEST_LIMIT_EXCEEDED',
-        `Exceeded maximum outgoing request limit (${options.budget ? options.budget.maxRequests : limits.maxRequests}).`,
-        rawUrl,
-        rawUrl,
-        'info',
-        isTopLevelNavigation,
-        method,
-        resourceType,
-      );
-      return;
-    }
-
-    // Layer 2 URL + DNS validation (Layer 1 guard proxy also pins the actual TCP IP).
+    // Layer 2 URL + DNS + scope validation run BEFORE consuming an outgoing network budget unit
+    // so blocked unsafe/out-of-scope URLs never inflate actual transmitted request consumption.
     const validation = await validateExternalUrlWithDns(rawUrl, {
       allowedPorts,
       lookupFn: options.lookupFn,
@@ -319,6 +301,32 @@ export async function attachBrowserSecurityGuards(
       );
       return;
     }
+
+    if (!tryConsumeBudgetRequest()) {
+      if (!requestLimitReached) {
+        requestLimitReached = true;
+        const limitValue = options.budget ? options.budget.maxRequests : limits.maxRequests;
+        options.onLimitation({
+          code: 'REQUEST_LIMIT_REACHED',
+          message: `Scan reached the maximum limit of ${limitValue} outgoing requests.`,
+          count: options.budget ? options.budget.getStats().requestsUsed : outgoingRequests,
+        });
+      }
+      await blockRoute(
+        route,
+        'REQUEST_LIMIT_EXCEEDED',
+        `Exceeded maximum outgoing request limit (${options.budget ? options.budget.maxRequests : limits.maxRequests}).`,
+        rawUrl,
+        rawUrl,
+        'info',
+        isTopLevelNavigation,
+        method,
+        resourceType,
+      );
+      return;
+    }
+
+    options.budget?.recordBrowserAllowed();
 
     if (!isTopLevelNavigation) {
       await route.continue();
@@ -446,6 +454,7 @@ export async function attachBrowserSecurityGuards(
         }
 
         redirectCount += 1;
+        options.budget?.recordRedirectHop();
         visitedTopLevelUrls.add(nextUrlString);
         options.onRedirectHop({ fromUrl: redactedFrom, toUrl: redactedTo, statusCode: status });
 

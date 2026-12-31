@@ -27,6 +27,13 @@ import {
   SiteOutcomeSchema,
 } from './models-primitives.js';
 import { ResponsiveConfigSchema, ResponsiveSummarySchema } from './responsive.js';
+import {
+  ModuleCoverageSummarySchema,
+  ResolvedScanPlanSchema,
+  ResourceAccountingSchema,
+  ScanPlanRequestSchema,
+  ScanStrategyIdSchema,
+} from './scan-plan.js';
 import { DemoTargetIdSchema, DemoTargetSchema, MultiPageFixtureIdSchema } from './targets.js';
 import { MAX_EXTERNAL_URL_LENGTH } from './url-policy.js';
 
@@ -315,6 +322,9 @@ export const RunRecordSchema = z.object({
   overallOutcome: SiteOutcomeSchema.nullable().default(null),
   moduleOutcomes: UnifiedModuleOutcomesSchema.nullable().default(null),
   moduleResults: z.array(TestModuleResultSchema).default([]),
+  scanPlanRequested: ResolvedScanPlanSchema.nullable().default(null),
+  moduleCoverageSummaries: z.array(ModuleCoverageSummarySchema).default([]),
+  resourceAccounting: ResourceAccountingSchema.nullable().default(null),
   artifacts: z.array(ArtifactMetadataSchema),
   engineError: EngineErrorSchema.nullable(),
 });
@@ -350,6 +360,11 @@ export const RunSummarySchema = z.object({
   responsiveSummary: ResponsiveSummarySchema.nullable().default(null),
   overallOutcome: SiteOutcomeSchema.nullable().default(null),
   moduleOutcomes: UnifiedModuleOutcomesSchema.nullable().default(null),
+  scanStrategy: ScanStrategyIdSchema.nullable().default(null),
+  requestsUsed: z.number().int().nonnegative().nullable().default(null),
+  maxRequests: z.number().int().nonnegative().nullable().default(null),
+  resourceAccounting: ResourceAccountingSchema.nullable().default(null),
+  moduleCoverageSummaries: z.array(ModuleCoverageSummarySchema).default([]),
   hasScreenshot: z.boolean(),
 });
 export type RunSummary = z.infer<typeof RunSummarySchema>;
@@ -360,6 +375,7 @@ export const DemoRunRequestSchema = z
     targetId: DemoTargetIdSchema,
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
+    scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
 
@@ -370,6 +386,7 @@ export const ExternalUrlRunRequestSchema = z
     authorized: z.literal(true),
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
+    scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
 
@@ -388,6 +405,7 @@ export const CrawlExternalRunRequestSchema = z
     }),
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
+    scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
 
@@ -405,6 +423,7 @@ export const CrawlFixtureRunRequestSchema = z
     }),
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
+    scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
 
@@ -530,6 +549,16 @@ export function toRunSummary(run: RunRecord): RunSummary {
     responsiveSummary: run.responsiveSummary ?? null,
     overallOutcome: run.overallOutcome ?? run.siteOutcome,
     moduleOutcomes: run.moduleOutcomes ?? null,
+    scanStrategy: run.scanPlanRequested?.strategy ?? null,
+    requestsUsed:
+      run.resourceAccounting?.budgetUnitsConsumed ?? run.crawlProgress?.requestsUsed ?? null,
+    maxRequests:
+      run.resourceAccounting?.maxBudgetUnits ??
+      run.crawlLimits?.maxRequests ??
+      run.scanLimits?.maxRequests ??
+      null,
+    resourceAccounting: run.resourceAccounting ?? null,
+    moduleCoverageSummaries: run.moduleCoverageSummaries ?? [],
     hasScreenshot:
       run.artifacts.some((artifact) => artifact.kind === 'screenshot') ||
       run.crawlPages.some((p) => p.hasScreenshot),

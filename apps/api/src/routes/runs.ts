@@ -30,6 +30,7 @@ export function createRunsRouter(runService: RunService): Router {
         parsed.authorized,
         parsed.accessibility,
         parsed.responsive,
+        parsed.scanPlan,
       );
       res.status(202).json(run);
       return;
@@ -41,6 +42,7 @@ export function createRunsRouter(runService: RunService): Router {
           parsed.config,
           parsed.accessibility,
           parsed.responsive,
+          parsed.scanPlan,
         );
         res.status(202).json(run);
         return;
@@ -51,13 +53,15 @@ export function createRunsRouter(runService: RunService): Router {
         parsed.config,
         parsed.accessibility,
         parsed.responsive,
+        parsed.scanPlan,
       );
       res.status(202).json(run);
       return;
     }
     const accessibility = 'accessibility' in parsed ? parsed.accessibility : undefined;
     const responsive = 'responsive' in parsed ? parsed.responsive : undefined;
-    const run = await runService.startDemoRun(parsed.targetId, accessibility, responsive);
+    const scanPlan = 'scanPlan' in parsed ? parsed.scanPlan : undefined;
+    const run = await runService.startDemoRun(parsed.targetId, accessibility, responsive, scanPlan);
     res.status(202).json(run);
   });
 

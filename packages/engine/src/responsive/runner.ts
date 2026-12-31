@@ -322,6 +322,12 @@ export async function runSecondaryViewportInspection(
       acceptDownloads: false,
     });
     page = await browserContext.newPage();
+    page.on('response', (res) => {
+      const u = res.url();
+      if (u.startsWith('http://') || u.startsWith('https://')) {
+        input.budget?.recordObservedHttpResponse();
+      }
+    });
 
     const context = createRunContext(input.runId, input.targetUrl, {
       maxRequests: input.budget?.maxRequests ?? input.limits.maxRequests,

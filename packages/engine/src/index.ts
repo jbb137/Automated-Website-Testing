@@ -75,6 +75,13 @@ export { evaluateLinkEligibility, isUserExcludedPath, safeLinkLabel } from './cr
 export { parseRobotsTxt, type ParsedRobotsPolicy } from './crawl/robots.js';
 export { runBrokenLinkChecks } from './crawl/link-checker.js';
 export {
+  buildModuleCoverageSummary,
+  resolveScanPlan,
+  selectModuleTargetPages,
+  type CandidatePageMeta,
+  type PlanResolutionResult,
+} from './crawl/scan-planner.js';
+export {
   buildFindingGroups,
   computeFindingFingerprint,
   normalizeMessageForFingerprint,

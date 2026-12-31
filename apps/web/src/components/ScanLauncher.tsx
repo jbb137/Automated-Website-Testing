@@ -16,9 +16,13 @@ import {
   CRAWL_PRESET_LIMITS,
   EXCLUDED_PATH_MAX_COUNT,
   ExcludedPathSchema,
+  HEAVY_MULTI_PAGE_DEMO_TARGET,
   MULTI_PAGE_DEMO_TARGET,
   RESPONSIVE_MULTI_PAGE_DEMO_TARGET,
   RESPONSIVE_PRESETS,
+  SCAN_STRATEGY_DEFAULTS,
+  SERVER_BUDGET_HARD_LIMITS,
+  estimateScanWorkload,
   validateExternalUrlSyntax,
   type AccessibilityConfig,
   type AccessibilityProfile,
@@ -26,10 +30,13 @@ import {
   type CrawlPreset,
   type DemoTarget,
   type DemoTargetId,
+  type ModuleCoverageMode,
   type MultiPageFixtureId,
   type ResponsiveConfig,
   type ResponsivePresetId,
   type ScanLimitsSnapshot,
+  type ScanPlanRequest,
+  type ScanStrategyId,
 } from '@sitelens/shared';
 
 export type ScanMode = 'demo' | 'url' | 'crawl';
@@ -55,6 +62,8 @@ interface ScanLauncherProps {
   onAccessibilityConfigChange: (config: AccessibilityConfig) => void;
   responsiveConfig: ResponsiveConfig;
   onResponsiveConfigChange: (config: ResponsiveConfig) => void;
+  scanPlan: ScanPlanRequest;
+  onScanPlanChange: (plan: ScanPlanRequest) => void;
   externalScanEnabled: boolean;
   siteCrawlEnabled: boolean;
   externalScanLimits: ScanLimitsSnapshot | null;
@@ -90,6 +99,8 @@ export function ScanLauncher({
   onAccessibilityConfigChange,
   responsiveConfig,
   onResponsiveConfigChange,
+  scanPlan,
+  onScanPlanChange,
   externalScanEnabled,
   siteCrawlEnabled,
   externalScanLimits,
@@ -123,6 +134,72 @@ export function ScanLauncher({
         urlValidation.ok;
 
   const presetInfo = CRAWL_PRESET_LIMITS[crawlConfig.preset];
+  const strategyDefaults = SCAN_STRATEGY_DEFAULTS[scanPlan.strategy];
+  const effectiveMaxRequests = Math.min(
+    scanPlan.budgetOverride?.maxRequests ?? strategyDefaults.maxRequests,
+    SERVER_BUDGET_HARD_LIMITS.maxRequests,
+  );
+  const effectiveMaxTransferBytes = Math.min(
+    scanPlan.budgetOverride?.maxTransferBytes ?? strategyDefaults.maxTransferBytes,
+    SERVER_BUDGET_HARD_LIMITS.maxTransferBytes,
+  );
+  const effectiveMaxDurationMs = Math.min(
+    scanPlan.budgetOverride?.maxCrawlDurationMs ?? strategyDefaults.maxCrawlDurationMs,
+    SERVER_BUDGET_HARD_LIMITS.maxCrawlDurationMs,
+  );
+  const effectiveMaxScreenshotBytes = Math.min(
+    scanPlan.budgetOverride?.maxTotalScreenshotBytes ?? strategyDefaults.maxTotalScreenshotBytes,
+    SERVER_BUDGET_HARD_LIMITS.maxTotalScreenshotBytes,
+  );
+  const a11yCov = scanPlan.accessibilityCoverage ?? strategyDefaults.accessibilityCoverage;
+  const respCov = scanPlan.responsiveCoverage ?? strategyDefaults.responsiveCoverage;
+  const workload = estimateScanWorkload({
+    strategy: scanPlan.strategy,
+    maxPrimaryPages: crawlConfig.maxPages,
+    checkBrokenLinks: crawlConfig.checkBrokenLinks,
+    captureScreenshots: crawlConfig.captureScreenshots,
+    accessibilityEnabled: accessibilityConfig.enabled,
+    accessibilityCoverage: a11yCov,
+    responsive: responsiveConfig,
+    responsiveCoverage: respCov,
+    maxRequests: effectiveMaxRequests,
+    maxTransferBytes: effectiveMaxTransferBytes,
+    maxCrawlDurationMs: effectiveMaxDurationMs,
+    maxTotalScreenshotBytes: effectiveMaxScreenshotBytes,
+  });
+
+  const handleStrategySelect = (nextStrategy: ScanStrategyId) => {
+    const def = SCAN_STRATEGY_DEFAULTS[nextStrategy];
+    const preset: CrawlPreset =
+      nextStrategy === 'quick'
+        ? 'quick'
+        : nextStrategy === 'comprehensive'
+          ? 'extended'
+          : 'standard';
+    onScanPlanChange({
+      strategy: nextStrategy,
+      accessibilityCoverage: { ...def.accessibilityCoverage },
+      responsiveCoverage: { ...def.responsiveCoverage },
+      prioritizeSecondaryBudget: nextStrategy !== 'comprehensive',
+    });
+    if (nextStrategy !== 'custom') {
+      onCrawlConfigChange({
+        ...crawlConfig,
+        preset,
+        maxPages: Math.min(def.maxPages, SERVER_BUDGET_HARD_LIMITS.maxPages),
+        maxDepth: def.maxDepth,
+      });
+      onAccessibilityConfigChange({
+        ...accessibilityConfig,
+        enabled: def.accessibilityDefaultEnabled,
+      });
+      onResponsiveConfigChange({
+        ...responsiveConfig,
+        enabled: def.responsiveDefaultEnabled,
+        profiles: [...def.responsiveProfiles],
+      });
+    }
+  };
   const excludedValidationErrors = crawlConfig.excludedPaths
     .map((p) => {
       const res = ExcludedPathSchema.safeParse(p);
@@ -623,6 +700,7 @@ export function ScanLauncher({
                 MULTI_PAGE_DEMO_TARGET,
                 A11Y_MULTI_PAGE_DEMO_TARGET,
                 RESPONSIVE_MULTI_PAGE_DEMO_TARGET,
+                HEAVY_MULTI_PAGE_DEMO_TARGET,
               ].map((fixture) => {
                 const selected = crawlFixtureId === fixture.id;
                 return (
@@ -716,6 +794,49 @@ export function ScanLauncher({
             </>
           )}
 
+          {/* Inspection Strategy Selector */}
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-900">Inspection Strategy</span>
+              <span className="text-[11px] text-slate-600">
+                Choose preset coverage or customize module scope &amp; bounded budgets.
+              </span>
+            </div>
+            <div
+              className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4"
+              role="radiogroup"
+              aria-label="Inspection strategy"
+            >
+              {(['quick', 'balanced', 'comprehensive', 'custom'] as ScanStrategyId[]).map((sid) => {
+                const sdef = SCAN_STRATEGY_DEFAULTS[sid];
+                const active = scanPlan.strategy === sid;
+                return (
+                  <button
+                    key={sid}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={busy}
+                    onClick={() => handleStrategySelect(sid)}
+                    className={`rounded-lg border p-2.5 text-left text-xs transition ${
+                      active
+                        ? 'border-teal-600 bg-teal-50/70 ring-1 ring-teal-600'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 font-semibold text-slate-900">
+                      <span>{sdef.label.replace(' Inspection', '')}</span>
+                      <span className="font-mono text-[10px] text-teal-800">
+                        {sdef.maxRequests.toLocaleString()} req
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[10px] leading-snug text-slate-600">{sdef.summary}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Crawl Configuration */}
           <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
             <label className="block text-xs">
@@ -772,8 +893,8 @@ export function ScanLauncher({
               </select>
             </label>
 
-            <div className="flex flex-col justify-center gap-1.5 text-xs">
-              <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+            <div className="flex flex-col justify-center gap-2.5 text-xs">
+              <label className="flex min-h-6 cursor-pointer items-center gap-2 text-slate-700">
                 <input
                   type="checkbox"
                   checked={crawlConfig.checkBrokenLinks}
@@ -781,11 +902,11 @@ export function ScanLauncher({
                   onChange={(e) =>
                     onCrawlConfigChange({ ...crawlConfig, checkBrokenLinks: e.target.checked })
                   }
-                  className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+                  className="h-4 w-4 shrink-0 rounded border-slate-300 text-teal-700"
                 />
                 <span>Check broken links (HEAD → GET)</span>
               </label>
-              <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+              <label className="flex min-h-6 cursor-pointer items-center gap-2 text-slate-700">
                 <input
                   type="checkbox"
                   checked={crawlConfig.captureScreenshots}
@@ -793,7 +914,7 @@ export function ScanLauncher({
                   onChange={(e) =>
                     onCrawlConfigChange({ ...crawlConfig, captureScreenshots: e.target.checked })
                   }
-                  className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+                  className="h-4 w-4 shrink-0 rounded border-slate-300 text-teal-700"
                 />
                 <span>Capture screenshots (25 MB cap)</span>
               </label>
@@ -834,20 +955,20 @@ export function ScanLauncher({
 
           <div className="grid gap-3 rounded-lg border border-slate-200 bg-white p-3.5 text-xs md:grid-cols-2">
             <div>
-              <div className="mb-1 font-semibold text-slate-800">Enforced Crawl Hard Limits</div>
+              <div className="mb-1 font-semibold text-slate-800">Enforced Global Hard Limits</div>
               <ul className="list-disc space-y-0.5 pl-4 text-slate-600">
                 <li>
                   Max attempted pages: <strong>{crawlConfig.maxPages}</strong> · Max requests:{' '}
-                  <strong>{presetInfo.maxRequests}</strong>
+                  <strong>{effectiveMaxRequests.toLocaleString()}</strong>
                 </li>
                 <li>
                   Transfer cap:{' '}
-                  <strong>{Math.round(presetInfo.maxTransferBytes / (1024 * 1024))} MB</strong> ·
-                  Max duration: <strong>{Math.round(presetInfo.maxCrawlDurationMs / 1000)}s</strong>
+                  <strong>{Math.round(effectiveMaxTransferBytes / (1024 * 1024))} MB</strong> · Max
+                  duration: <strong>{Math.round(effectiveMaxDurationMs / 1000)}s</strong> ·
+                  Screenshots:{' '}
+                  <strong>{Math.round(effectiveMaxScreenshotBytes / (1024 * 1024))} MB</strong>
                 </li>
-                <li>
-                  Sequential inspection with 300ms pacing (external) &amp; 500 URL inventory cap
-                </li>
+                <li>Server hard ceiling: 50 pages / 4,000 req / 200 MB / 900s / 75 MB shots</li>
                 <li>Max 150 unique uncrawled link checks; crawled pages reused automatically</li>
               </ul>
             </div>
@@ -863,6 +984,257 @@ export function ScanLauncher({
                 <li>Stops automatically on HTTP 429 rate limiting or Cancel Scan</li>
               </ul>
             </div>
+          </div>
+
+          {/* Expandable Advanced Module Coverage & Bounded Budget Controls */}
+          <details className="rounded-lg border border-slate-200 bg-white p-3.5 text-xs">
+            <summary className="cursor-pointer font-semibold text-slate-900">
+              Advanced Planning, Module Coverage &amp; Budget Overrides
+            </summary>
+            <div className="mt-3 grid gap-3 border-t border-slate-100 pt-3 md:grid-cols-2">
+              <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                <div className="font-semibold text-slate-800">Accessibility Page Scope</div>
+                <select
+                  aria-label="Accessibility coverage mode"
+                  value={a11yCov.mode}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onScanPlanChange({
+                      ...scanPlan,
+                      strategy: 'custom',
+                      accessibilityCoverage: {
+                        ...a11yCov,
+                        mode: e.target.value as ModuleCoverageMode,
+                      },
+                    })
+                  }
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="all_eligible">All eligible pages</option>
+                  <option value="representative">Representative pages (deterministic)</option>
+                  <option value="explicit_urls">Explicit URLs (within scope)</option>
+                </select>
+                {a11yCov.mode === 'representative' && (
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-slate-700">Max representative pages</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={SERVER_BUDGET_HARD_LIMITS.maxPages}
+                      value={a11yCov.maxSelectedPages}
+                      disabled={busy}
+                      onChange={(e) =>
+                        onScanPlanChange({
+                          ...scanPlan,
+                          strategy: 'custom',
+                          accessibilityCoverage: {
+                            ...a11yCov,
+                            maxSelectedPages: Math.max(
+                              1,
+                              Math.min(
+                                SERVER_BUDGET_HARD_LIMITS.maxPages,
+                                Number(e.target.value) || 1,
+                              ),
+                            ),
+                          },
+                        })
+                      }
+                      className="w-20 rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                <div className="font-semibold text-slate-800">Responsive Page Scope</div>
+                <select
+                  aria-label="Responsive coverage mode"
+                  value={respCov.mode}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onScanPlanChange({
+                      ...scanPlan,
+                      strategy: 'custom',
+                      responsiveCoverage: {
+                        ...respCov,
+                        mode: e.target.value as ModuleCoverageMode,
+                      },
+                    })
+                  }
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="all_eligible">All eligible pages</option>
+                  <option value="representative">Representative pages (deterministic)</option>
+                  <option value="explicit_urls">Explicit URLs (within scope)</option>
+                </select>
+                {respCov.mode === 'representative' && (
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-slate-700">Max representative pages</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={SERVER_BUDGET_HARD_LIMITS.maxPages}
+                      value={respCov.maxSelectedPages}
+                      disabled={busy}
+                      onChange={(e) =>
+                        onScanPlanChange({
+                          ...scanPlan,
+                          strategy: 'custom',
+                          responsiveCoverage: {
+                            ...respCov,
+                            maxSelectedPages: Math.max(
+                              1,
+                              Math.min(
+                                SERVER_BUDGET_HARD_LIMITS.maxPages,
+                                Number(e.target.value) || 1,
+                              ),
+                            ),
+                          },
+                        })
+                      }
+                      className="w-20 rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                <span className="font-medium text-slate-800">
+                  Max request units (50–{SERVER_BUDGET_HARD_LIMITS.maxRequests.toLocaleString()})
+                </span>
+                <input
+                  type="number"
+                  min={50}
+                  max={SERVER_BUDGET_HARD_LIMITS.maxRequests}
+                  value={effectiveMaxRequests}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onScanPlanChange({
+                      ...scanPlan,
+                      strategy: 'custom',
+                      budgetOverride: {
+                        ...scanPlan.budgetOverride,
+                        maxRequests: Math.max(
+                          50,
+                          Math.min(
+                            SERVER_BUDGET_HARD_LIMITS.maxRequests,
+                            Number(e.target.value) || 400,
+                          ),
+                        ),
+                      },
+                    })
+                  }
+                  className="w-24 rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                <input
+                  type="checkbox"
+                  checked={scanPlan.prioritizeSecondaryBudget}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onScanPlanChange({
+                      ...scanPlan,
+                      prioritizeSecondaryBudget: e.target.checked,
+                    })
+                  }
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+                />
+                <span className="text-slate-700">
+                  Reserve planning headroom for links &amp; responsive checks
+                </span>
+              </label>
+            </div>
+          </details>
+
+          {/* Pre-Scan Workload Estimate & Actionable Warnings */}
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-900">Pre-Scan Workload Estimate</span>
+              <span className="text-[11px] text-slate-600">
+                Max {workload.maxPrimaryPages} primary · {workload.plannedAccessibilityPagesMax}{' '}
+                a11y · {workload.maxResponsiveCombinations} resp combos (
+                {workload.estimatedPrimaryDesktopReused} reused,{' '}
+                {workload.estimatedSecondaryNavigations} secondary navs) ·{' '}
+                {workload.estimatedTotalScreenshotsMax} shots
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <div className="rounded border border-slate-200 bg-white px-2.5 py-1.5">
+                <span className="text-[10px] font-medium text-slate-600 uppercase">
+                  Light site (10–25 req)
+                </span>
+                <div className="font-mono font-bold text-slate-900">
+                  {workload.lightSiteRequestsRange[0].toLocaleString()}–
+                  {workload.lightSiteRequestsRange[1].toLocaleString()} req
+                </div>
+              </div>
+              <div className="rounded border border-slate-200 bg-white px-2.5 py-1.5">
+                <span className="text-[10px] font-medium text-slate-600 uppercase">
+                  Moderate site (25–55 req)
+                </span>
+                <div className="font-mono font-bold text-slate-900">
+                  {workload.moderateSiteRequestsRange[0].toLocaleString()}–
+                  {workload.moderateSiteRequestsRange[1].toLocaleString()} req
+                </div>
+              </div>
+              <div className="rounded border border-slate-200 bg-white px-2.5 py-1.5">
+                <span className="text-[10px] font-medium text-slate-600 uppercase">
+                  Heavy site (55–95 req)
+                </span>
+                <div className="font-mono font-bold text-slate-900">
+                  {workload.heavySiteRequestsRange[0].toLocaleString()}–
+                  {workload.heavySiteRequestsRange[1].toLocaleString()} req
+                </div>
+              </div>
+            </div>
+            {workload.warnings.map((w) => (
+              <div
+                key={w.code}
+                className={`flex flex-col gap-2 rounded-lg border px-3 py-2 sm:flex-row sm:items-center sm:justify-between ${
+                  w.severity === 'warning'
+                    ? 'border-amber-300 bg-amber-50 text-amber-950'
+                    : 'border-sky-200 bg-sky-50 text-sky-950'
+                }`}
+              >
+                <div>
+                  <div className="font-semibold">{w.message}</div>
+                  <div className="text-[11px]">{w.suggestion}</div>
+                </div>
+                {w.recommendedAction === 'sample_responsive' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      onScanPlanChange({
+                        ...scanPlan,
+                        strategy: 'custom',
+                        responsiveCoverage: {
+                          mode: 'representative',
+                          maxSelectedPages: 5,
+                          selectedUrls: [],
+                        },
+                      })
+                    }
+                    className="shrink-0 rounded border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                  >
+                    Sample 5 Pages
+                  </button>
+                )}
+                {w.recommendedAction === 'switch_comprehensive' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleStrategySelect('comprehensive')}
+                    className="shrink-0 rounded border border-sky-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+                  >
+                    Use Comprehensive (3,000)
+                  </button>
+                )}
+              </div>
+            ))}
+            <p className="text-[10px] text-slate-600">{workload.disclaimer}</p>
           </div>
         </div>
       )}

@@ -9,7 +9,6 @@ import {
   emptyFindingGroupCounts,
   emptyLinkCheckSummary,
   redactSensitiveUrl,
-  resolveCrawlLimitsSnapshot,
   resolveResponsiveProfiles,
   sanitizeEvidenceRecord,
   sanitizeEvidenceText,
@@ -33,11 +32,15 @@ import {
   type LinkCheckGroup,
   type LinkSkipReason,
   type LinkSourceRef,
+  type ModuleCoverageSummary,
+  type ResolvedScanPlan,
+  type ResourceAccounting,
   type ResponsiveConfig,
   type ResponsiveRunPayload,
   type ResponsiveSummary,
   type RobotsStatus,
   type ScanLimitation,
+  type ScanPlanRequest,
   type SiteOutcome,
   type TerminationReason,
   type TestModuleResult,
@@ -79,6 +82,12 @@ import {
 } from './link-checker.js';
 import { extractPageLinks, type PageLinksExtraction } from './link-extractor.js';
 import { fetchRobotsPolicy, type ParsedRobotsPolicy } from './robots.js';
+import {
+  buildModuleCoverageSummary,
+  resolveScanPlan,
+  selectModuleTargetPages,
+  type CandidatePageMeta,
+} from './scan-planner.js';
 import { deriveCrawlScope, isWithinCrawlScope, normalizeDiscoveredUrl } from './url-normalizer.js';
 
 export interface CrawlWebsiteInput {
@@ -91,6 +100,7 @@ export interface CrawlWebsiteInput {
   responsive?: ResponsiveConfig;
   responsiveTimeoutMs?: number;
   responsiveSettleDelayMs?: number;
+  scanPlan?: ScanPlanRequest;
   limitsOverride?: Partial<CrawlLimitsSnapshot>;
   abortSignal?: AbortSignal;
   isDemoFixture?: boolean;
@@ -147,6 +157,9 @@ export interface CrawlWebsiteResult {
   overallOutcome: SiteOutcome | null;
   moduleOutcomes: UnifiedModuleOutcomes | null;
   moduleResults: TestModuleResult[];
+  scanPlanRequested: ResolvedScanPlan | null;
+  moduleCoverageSummaries: ModuleCoverageSummary[];
+  resourceAccounting: ResourceAccounting | null;
   engineError: EngineError | null;
 }
 
@@ -191,13 +204,16 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
   const startedAtMs = Date.now();
   const startedAt = new Date(startedAtMs).toISOString();
 
-  const resolvedDefaults = resolveCrawlLimitsSnapshot(input.config, { isDemoFixture });
-  const crawlLimits: CrawlLimitsSnapshot = {
-    ...resolvedDefaults,
-    ...input.limitsOverride,
-    allowedMethods: input.limitsOverride?.allowedMethods ?? resolvedDefaults.allowedMethods,
-    allowedPorts: input.limitsOverride?.allowedPorts ?? resolvedDefaults.allowedPorts,
-  };
+  const planResult = resolveScanPlan({
+    startUrl: input.startUrl,
+    config: input.config,
+    accessibilityEnabled: Boolean(input.accessibility?.enabled),
+    responsive: input.responsive,
+    scanPlanRequest: input.scanPlan,
+    isDemoFixture,
+    limitsOverride: input.limitsOverride,
+  });
+  const { scanPlan, crawlLimits, accessibilityCoverage, responsiveCoverage } = planResult;
 
   const budget = new CrawlBudget({
     maxRequests: crawlLimits.maxRequests,
@@ -209,6 +225,10 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
   const budgetTracker = new BudgetExhaustionTracker();
   const budgetFindingByKind = new Map<BudgetExhaustionKind, Finding>();
   const progress: CrawlProgress = emptyCrawlProgress();
+  progress.executionStage = 'planning';
+  progress.remainingRequests = crawlLimits.maxRequests;
+  progress.remainingBytes = crawlLimits.maxTransferBytes;
+  progress.remainingDurationMs = crawlLimits.maxCrawlDurationMs;
   const pageSummaries: CrawlPageSummary[] = [];
   const pageRecords: CrawlPageRecord[] = [];
   const aggregatedFindings: Finding[] = [];
@@ -304,6 +324,9 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         responsive: null,
       }),
       moduleResults: [],
+      scanPlanRequested: scanPlan,
+      moduleCoverageSummaries: [],
+      resourceAccounting: null,
       engineError: null,
     };
   }
@@ -345,9 +368,19 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
   const responsiveBundles: ResponsiveCellBundle[] = [];
   const responsiveScreenshots: CapturedScreenshot[] = [];
   const responsivePrimaryByCanonical = new Map<string, ResponsiveCellBundle>();
-  const responsiveEligibleCanonicals: string[] = [];
+  const responsiveEligibleCandidates: CandidatePageMeta[] = [];
   const responsiveSeenCanonicals = new Set<string>();
   let a11yEligibleCount = 0;
+  let a11yIntentionallyExcludedCount = 0;
+  const a11yExplicitNormalized = new Set<string>();
+  if (input.accessibility?.enabled && accessibilityCoverage.mode === 'explicit_urls') {
+    for (const raw of accessibilityCoverage.selectedUrls) {
+      const n = normalizeDiscoveredUrl(raw, normalizedStartUrl);
+      if (n.ok && isWithinCrawlScope(n.url, scope)) {
+        a11yExplicitNormalized.add(n.normalizedUrl);
+      }
+    }
+  }
   const elementCropBudget: ElementCropBudget = {
     remainingForCrawl: ACCESSIBILITY_ELEMENT_SCREENSHOT_CRAWL_CAP,
     remainingBytes: crawlLimits.maxTotalScreenshotBytes,
@@ -390,11 +423,23 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
 
   const syncProgressStats = (forceRegroup = false) => {
     const stats = budget.getStats();
+    const proxyStats = resources.guardProxy?.getStats();
     progress.elapsedMs = Date.now() - startedAtMs;
     progress.pagesPending = queue.length;
     progress.requestsUsed = stats.requestsUsed;
     progress.bytesTransferred = stats.bytesTransferred;
     progress.screenshotBytesStored = screenshotBytesStored;
+    progress.remainingRequests = budget.remainingRequests();
+    progress.remainingBytes = budget.remainingBytes();
+    progress.remainingDurationMs = budget.remainingMs();
+    progress.a11yAnalyzed = a11yAnalyzedCanonicals.size;
+    progress.resourceAccounting = budget.toResourceAccounting({
+      proxyConnectionsAccepted: proxyStats?.connectionsAccepted ?? 0,
+      proxyConnectionsBlocked: proxyStats?.connectionsBlocked ?? 0,
+      bytesForwarded: proxyStats?.bytesForwarded ?? 0,
+      screenshotBytesStored,
+      maxScreenshotBytes: crawlLimits.maxTotalScreenshotBytes,
+    });
     progress.budgetExhaustions = budgetTracker.getAll();
     if (forceRegroup || groupedVersion !== findingsVersion) {
       const grouped = buildFindingGroups(aggregatedFindings);
@@ -675,6 +720,24 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         }
       }
 
+      progress.executionStage = 'primary_discovery';
+      progress.activeModule = 'core';
+      progress.activeViewportLabel = null;
+
+      if (
+        scanPlan.strategy !== 'comprehensive' &&
+        scanPlan.prioritizeSecondaryBudget &&
+        scanPlan.budgetReservations.responsiveReserve > 0 &&
+        progress.pagesAttempted >= 1 &&
+        budget.getStats().requestsUsed >= scanPlan.budgetReservations.primaryDiscoveryAllowance
+      ) {
+        addLimitation({
+          code: 'PRIMARY_RESERVATION_PAUSED',
+          message: `Paused primary discovery at ${budget.getStats().requestsUsed}/${crawlLimits.maxRequests} units to preserve planned headroom for secondary checks (unused allowance redistributes automatically).`,
+        });
+        break;
+      }
+
       progress.pagesAttempted += 1;
       progress.currentPageUrl = redactSensitiveUrl(item.url);
       syncProgressStats();
@@ -685,6 +748,20 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
       );
 
       let extraction: PageLinksExtraction | null = null;
+      let layoutFlags: { hasForm: boolean; hasTable: boolean; hasNav: boolean } = {
+        hasForm: false,
+        hasTable: false,
+        hasNav: false,
+      };
+      const shouldSkipA11yForScope =
+        Boolean(input.accessibility?.enabled) &&
+        ((accessibilityCoverage.mode === 'representative' &&
+          a11yAnalyzedCanonicals.size >= accessibilityCoverage.maxSelectedPages) ||
+          (accessibilityCoverage.mode === 'explicit_urls' &&
+            !a11yExplicitNormalized.has(item.normalizedUrl)));
+      if (shouldSkipA11yForScope) {
+        a11yIntentionallyExcludedCount += 1;
+      }
       const shouldCaptureScreenshot =
         input.config.captureScreenshots &&
         screenshotBytesStored < crawlLimits.maxTotalScreenshotBytes;
@@ -720,6 +797,10 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         captureScreenshotEnabled: shouldCaptureScreenshot,
         accessibility: input.accessibility,
         accessibilityTimeoutMs: input.accessibilityTimeoutMs,
+        skipAccessibility: shouldSkipA11yForScope,
+        skipAccessibilityReason: shouldSkipA11yForScope
+          ? 'Outside selected accessibility coverage scope.'
+          : undefined,
         elementCropBudget: {
           remainingForCrawl: elementCropBudget.remainingForCrawl,
           remainingBytes: Math.max(0, crawlLimits.maxTotalScreenshotBytes - screenshotBytesStored),
@@ -735,6 +816,15 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         abortSignal: input.abortSignal,
         afterRender: async (livePage) => {
           extraction = await extractPageLinks(livePage);
+          layoutFlags = (await livePage
+            .evaluate(
+              '({ hasForm: Boolean(document.querySelector("form")), hasTable: Boolean(document.querySelector("table")), hasNav: Boolean(document.querySelector("nav")) })',
+            )
+            .catch(() => ({ hasForm: false, hasTable: false, hasNav: false }))) as {
+            hasForm: boolean;
+            hasTable: boolean;
+            hasNav: boolean;
+          };
         },
       });
 
@@ -802,7 +892,14 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         const respCanon = pageResult.page.finalUrl ?? item.url;
         if (!responsiveSeenCanonicals.has(respCanon)) {
           responsiveSeenCanonicals.add(respCanon);
-          responsiveEligibleCanonicals.push(respCanon);
+          responsiveEligibleCandidates.push({
+            canonicalUrl: respCanon,
+            depth: item.depth,
+            pageTitle: pageResult.page.pageTitle,
+            hasForm: layoutFlags.hasForm,
+            hasTable: layoutFlags.hasTable,
+            hasNav: layoutFlags.hasNav,
+          });
           if (pageResult.responsivePrimaryBundle) {
             responsivePrimaryByCanonical.set(respCanon, pageResult.responsivePrimaryBundle);
           }
@@ -1149,7 +1246,11 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
     );
 
     if (shouldCheckLinks && resources.guardProxy) {
+      progress.executionStage = 'link_checking';
+      progress.activeModule = 'links';
+      progress.activeViewportLabel = null;
       progress.totalUniqueLinks = internalLinkInventory.size;
+      syncProgressStats();
       await input.onProgress?.(
         { ...progress },
         `Checking ${internalLinkInventory.size} unique internal link destination(s)`,
@@ -1306,50 +1407,6 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
     }
     progress.budgetExhaustions = budgetTracker.getAll();
 
-    const classificationCounts = countClassifications(aggregatedFindings);
-    const completedAllDiscovered =
-      terminationReason === 'queue_exhausted' &&
-      pageSummaries.every((p) => p.inspectionCoverage === 'full') &&
-      !budget.hasAnyLimitReached();
-
-    let inspectionCoverage: InspectionCoverage;
-    let coverageSummary: string;
-    if (executionStatus === 'cancelled') {
-      inspectionCoverage = pageSummaries.length > 0 ? 'partial' : 'unusable';
-      coverageSummary = `Crawl was cancelled after inspecting ${progress.pagesInspected} of ${progress.pagesDiscovered} discovered page(s). Partial results were preserved.`;
-    } else if (pageSummaries.length === 0) {
-      inspectionCoverage = 'unusable';
-      coverageSummary = 'No pages could be inspected before the crawl stopped.';
-    } else if (completedAllDiscovered) {
-      inspectionCoverage = 'full';
-      coverageSummary = `Configured checks completed across all ${progress.pagesInspected} eligible discovered page(s)${input.config.checkBrokenLinks ? ` and ${linkSummary.uniqueCheckedDestinations} unique link destination(s)` : ''}. Does not guarantee comprehensive testing of all website functionality.`;
-    } else if (
-      pageSummaries.every(
-        (p) => p.inspectionCoverage === 'blocked' || p.inspectionCoverage === 'unusable',
-      )
-    ) {
-      inspectionCoverage = 'blocked';
-      coverageSummary = `All ${pageSummaries.length} attempted page(s) were blocked, restricted, or unusable.`;
-    } else {
-      inspectionCoverage = 'partial';
-      const reasonLabel = terminationReason.replace(/_/g, ' ');
-      coverageSummary = `Inspected ${progress.pagesInspected} of ${progress.pagesDiscovered} discovered page(s) (${reasonLabel}). Partial coverage — review limitations and page statuses.`;
-    }
-
-    let siteOutcome: SiteOutcome | null;
-    if (executionStatus === 'cancelled') {
-      siteOutcome = pageSummaries.length > 0 ? 'inconclusive' : null;
-    } else if (
-      latestGroupCounts.detectedIssueGroups > 0 ||
-      linkSummary.uniqueBrokenDestinations > 0
-    ) {
-      siteOutcome = 'issues_found';
-    } else if (latestGroupCounts.potentialIssueGroups > 0 || inspectionCoverage !== 'full') {
-      siteOutcome = 'inconclusive';
-    } else {
-      siteOutcome = 'passed';
-    }
-
     let accessibilityPayload: AccessibilityRunPayload | null = null;
     let accessibilitySummary: AccessibilitySummary | null = null;
     const moduleResults: TestModuleResult[] = [];
@@ -1380,6 +1437,8 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
     // Baseline-first responsive multi-viewport pass sharing the exact same browser, proxy, and CrawlBudget.
     let responsivePayload: ResponsiveRunPayload | null = null;
     let responsiveSummary: ResponsiveSummary | null = null;
+    let respSelectedCanonicals: string[] = [];
+    let respIntentionallyExcludedCount = 0;
     if (input.responsive?.enabled && resources.browser) {
       const respStartMs = Date.now();
       const profiles = resolveResponsiveProfiles(input.responsive);
@@ -1388,12 +1447,30 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         remainingBytes: Math.max(0, crawlLimits.maxTotalScreenshotBytes - screenshotBytesStored),
       };
       const respLimitations: string[] = [];
+      const respSelection = selectModuleTargetPages({
+        eligiblePages: responsiveEligibleCandidates,
+        coverage: responsiveCoverage,
+        startCanonicalUrl: normalizedStartUrl,
+        scope,
+        excludedPaths: input.config.excludedPaths,
+      });
+      respSelectedCanonicals = respSelection.selected;
+      respIntentionallyExcludedCount = respSelection.intentionallyExcluded.length;
 
-      for (const pageUrl of responsiveEligibleCanonicals) {
+      progress.executionStage = 'responsive';
+      progress.activeModule = 'responsive';
+      progress.responsivePlanned = respSelectedCanonicals.length * profiles.length;
+      progress.responsiveCompleted = 0;
+      syncProgressStats();
+
+      for (const pageUrl of respSelectedCanonicals) {
         const reusedDesktop = responsivePrimaryByCanonical.get(pageUrl) ?? null;
         for (const profile of profiles) {
+          progress.activeViewportLabel = profile.label;
+          progress.currentPageUrl = redactSensitiveUrl(pageUrl);
           if (reusedDesktop && reusedDesktop.cell.profile.id === profile.id) {
             responsiveBundles.push(reusedDesktop);
+            progress.responsiveCompleted += 1;
             continue;
           }
 
@@ -1411,6 +1488,12 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
           }
 
           if (budget.hasAnyLimitReached() || terminationReason === 'rate_limited') {
+            const bStats = budget.getStats();
+            if (terminationReason === 'queue_exhausted') {
+              if (bStats.requestLimitReached) terminationReason = 'request_limit_reached';
+              else if (bStats.byteLimitReached) terminationReason = 'byte_limit_reached';
+              else if (bStats.timeLimitReached) terminationReason = 'time_limit_reached';
+            }
             const reason =
               terminationReason === 'rate_limited'
                 ? 'Stopped after HTTP 429 rate limiting.'
@@ -1422,6 +1505,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
             continue;
           }
 
+          syncProgressStats();
           await input.onProgress?.(
             { ...progress },
             `Responsive check (${profile.label}): ${redactSensitiveUrl(pageUrl)}`,
@@ -1454,6 +1538,13 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
             settleDelayMs: input.responsiveSettleDelayMs,
           });
           responsiveBundles.push(out.bundle);
+          if (
+            out.bundle.cell.status === 'passed' ||
+            out.bundle.cell.status === 'issues_found' ||
+            out.bundle.cell.status === 'needs_verification'
+          ) {
+            progress.responsiveCompleted += 1;
+          }
           if (out.screenshot) {
             screenshotBytesStored += out.screenshot.buffer.byteLength;
             responsiveScreenshots.push(out.screenshot);
@@ -1461,6 +1552,8 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
           if (budget.hasAnyLimitReached()) {
             const bStats = budget.getStats();
             if (bStats.requestLimitReached) {
+              if (terminationReason === 'queue_exhausted')
+                terminationReason = 'request_limit_reached';
               upsertBudgetFinding(
                 'request_limit',
                 bStats.maxRequests,
@@ -1471,6 +1564,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
                 'REQUEST_LIMIT_REACHED',
               );
             } else if (bStats.byteLimitReached) {
+              if (terminationReason === 'queue_exhausted') terminationReason = 'byte_limit_reached';
               upsertBudgetFinding(
                 'byte_limit',
                 bStats.maxTransferBytes,
@@ -1481,6 +1575,7 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
                 'BYTE_LIMIT_REACHED',
               );
             } else if (bStats.timeLimitReached) {
+              if (terminationReason === 'queue_exhausted') terminationReason = 'time_limit_reached';
               upsertBudgetFinding(
                 'time_limit',
                 bStats.maxDurationMs,
@@ -1495,13 +1590,12 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         }
       }
 
-      progress.budgetExhaustions = budgetTracker.getAll();
       responsivePayload = buildResponsiveRunPayload(runId, profiles, responsiveBundles, {
         browserEngine: 'chromium',
         browserVersion,
         uniquePagesDiscovered: progress.pagesDiscovered,
         primaryPagesInspected: progress.pagesInspected,
-        plannedCombinations: responsiveEligibleCanonicals.length * profiles.length,
+        plannedCombinations: respSelectedCanonicals.length * profiles.length,
         durationMs: Date.now() - respStartMs,
         cancelled: executionStatus === 'cancelled',
         extraLimitations: respLimitations,
@@ -1512,6 +1606,148 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
       );
     }
 
+    // Finalize accounting, termination reason, coverage, and outcomes AFTER all modules finish.
+    progress.executionStage = 'aggregating';
+    progress.activeModule = null;
+    progress.activeViewportLabel = null;
+    if (queue.length > 0) {
+      progress.pagesUnattempted = queue.length;
+      progress.pagesPending = 0;
+    }
+    syncProgressStats(true);
+
+    const classificationCounts = countClassifications(aggregatedFindings);
+    const respComplete =
+      !responsiveSummary ||
+      (responsiveSummary.status === 'completed' && responsiveSummary.unattemptedCombinations === 0);
+    const a11yComplete =
+      !accessibilitySummary ||
+      accessibilitySummary.status === 'completed' ||
+      accessibilitySummary.status === 'not_run';
+    const completedAllDiscovered =
+      terminationReason === 'queue_exhausted' &&
+      progress.pagesUnattempted === 0 &&
+      pageSummaries.every((p) => p.inspectionCoverage === 'full') &&
+      !budget.hasAnyLimitReached() &&
+      respComplete &&
+      a11yComplete;
+
+    let inspectionCoverage: InspectionCoverage;
+    let coverageSummary: string;
+    if (executionStatus === 'cancelled') {
+      inspectionCoverage = pageSummaries.length > 0 ? 'partial' : 'unusable';
+      coverageSummary = `Crawl was cancelled after inspecting ${progress.pagesInspected} of ${progress.pagesDiscovered} discovered page(s). Partial results were preserved.`;
+    } else if (pageSummaries.length === 0) {
+      inspectionCoverage = 'unusable';
+      coverageSummary = 'No pages could be inspected before the crawl stopped.';
+    } else if (completedAllDiscovered) {
+      inspectionCoverage = 'full';
+      coverageSummary = `Configured checks completed across ${progress.pagesInspected} primary page(s)${input.config.checkBrokenLinks ? `, ${linkSummary.uniqueCheckedDestinations} unique link destination(s)` : ''}${responsiveSummary ? `, and ${responsiveSummary.completedCombinations}/${responsiveSummary.plannedCombinations} selected responsive combinations` : ''}. Does not guarantee comprehensive testing of all website functionality.`;
+    } else if (
+      pageSummaries.every(
+        (p) => p.inspectionCoverage === 'blocked' || p.inspectionCoverage === 'unusable',
+      )
+    ) {
+      inspectionCoverage = 'blocked';
+      coverageSummary = `All ${pageSummaries.length} attempted page(s) were blocked, restricted, or unusable.`;
+    } else {
+      inspectionCoverage = 'partial';
+      const reasonLabel = terminationReason.replace(/_/g, ' ');
+      coverageSummary = `Partial coverage (${reasonLabel}): inspected ${progress.pagesInspected}/${progress.pagesDiscovered} discovered page(s)${responsiveSummary ? ` and ${responsiveSummary.completedCombinations}/${responsiveSummary.plannedCombinations} responsive combinations` : ''}. Review module coverage and limitations.`;
+    }
+
+    let siteOutcome: SiteOutcome | null;
+    if (executionStatus === 'cancelled') {
+      siteOutcome = pageSummaries.length > 0 ? 'inconclusive' : null;
+    } else if (
+      latestGroupCounts.detectedIssueGroups > 0 ||
+      linkSummary.uniqueBrokenDestinations > 0
+    ) {
+      siteOutcome = 'issues_found';
+    } else if (latestGroupCounts.potentialIssueGroups > 0 || inspectionCoverage !== 'full') {
+      siteOutcome = 'inconclusive';
+    } else {
+      siteOutcome = 'passed';
+    }
+
+    const moduleCoverageSummaries: ModuleCoverageSummary[] = [
+      buildModuleCoverageSummary({
+        moduleId: 'core',
+        enabled: true,
+        coverageMode: 'all_eligible',
+        discovered: progress.pagesDiscovered,
+        eligible: progress.pagesDiscovered,
+        selected: Math.min(progress.pagesDiscovered, crawlLimits.maxPagesAttempted),
+        analyzed: progress.pagesInspected,
+        skipped: progress.pagesSkipped,
+        unattempted: progress.pagesUnattempted,
+        intentionallyExcluded: 0,
+        isPartialFromBudget: progress.pagesUnattempted > 0,
+      }),
+      buildModuleCoverageSummary({
+        moduleId: 'links',
+        enabled: input.config.checkBrokenLinks,
+        coverageMode: 'all_eligible',
+        discovered: linkSummary.uniqueInternalDestinations,
+        eligible: linkSummary.uniqueInternalDestinations,
+        selected: Math.min(linkSummary.uniqueInternalDestinations, crawlLimits.maxUniqueLinkChecks),
+        analyzed: linkSummary.uniqueCheckedDestinations,
+        skipped: linkSummary.skippedLinksCount,
+        unattempted: Math.max(
+          0,
+          Math.min(linkSummary.uniqueInternalDestinations, crawlLimits.maxUniqueLinkChecks) -
+            linkSummary.uniqueCheckedDestinations,
+        ),
+        intentionallyExcluded: Math.max(
+          0,
+          linkSummary.uniqueInternalDestinations - crawlLimits.maxUniqueLinkChecks,
+        ),
+      }),
+      buildModuleCoverageSummary({
+        moduleId: 'accessibility',
+        enabled: Boolean(input.accessibility?.enabled),
+        coverageMode: accessibilityCoverage.mode,
+        discovered: progress.pagesDiscovered,
+        eligible: progress.pagesInspected,
+        selected:
+          accessibilityCoverage.mode === 'representative'
+            ? Math.min(accessibilityCoverage.maxSelectedPages, progress.pagesInspected)
+            : accessibilityCoverage.mode === 'explicit_urls'
+              ? a11yExplicitNormalized.size
+              : progress.pagesInspected,
+        analyzed: accessibilitySummary?.pagesAnalyzed ?? 0,
+        skipped: Math.max(
+          0,
+          (accessibilitySummary?.pagesEligible ?? 0) - (accessibilitySummary?.pagesAnalyzed ?? 0),
+        ),
+        unattempted: 0,
+        intentionallyExcluded: a11yIntentionallyExcludedCount,
+        isPartialFromBudget: accessibilitySummary?.status === 'partial',
+      }),
+      buildModuleCoverageSummary({
+        moduleId: 'responsive',
+        enabled: Boolean(input.responsive?.enabled),
+        coverageMode: responsiveCoverage.mode,
+        discovered: responsiveEligibleCandidates.length,
+        eligible: responsiveEligibleCandidates.length,
+        selected: respSelectedCanonicals.length,
+        analyzed: responsiveSummary
+          ? Math.floor(
+              responsiveSummary.completedCombinations /
+                Math.max(1, responsiveSummary.profilesSelected.length),
+            )
+          : 0,
+        skipped: responsiveSummary?.skippedCombinations ?? 0,
+        unattempted: responsiveSummary?.unattemptedCombinations ?? 0,
+        intentionallyExcluded: respIntentionallyExcludedCount,
+        isPartialFromBudget:
+          Boolean(responsiveSummary) &&
+          (responsiveSummary!.unattemptedCombinations > 0 ||
+            responsiveSummary!.status === 'partial'),
+      }),
+    ];
+
+    progress.executionStage = 'completed';
     const completedAtMs = Date.now();
     const moduleOutcomes = computeUnifiedModuleOutcomes({
       executionStatus,
@@ -1559,6 +1795,9 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
       overallOutcome: moduleOutcomes.overallOutcome,
       moduleOutcomes,
       moduleResults,
+      scanPlanRequested: scanPlan,
+      moduleCoverageSummaries,
+      resourceAccounting: progress.resourceAccounting,
       engineError,
     };
   } catch (error: unknown) {
@@ -1628,6 +1867,9 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         responsive: null,
       }),
       moduleResults: [],
+      scanPlanRequested: scanPlan,
+      moduleCoverageSummaries: [],
+      resourceAccounting: progress.resourceAccounting,
       engineError,
     };
   } finally {

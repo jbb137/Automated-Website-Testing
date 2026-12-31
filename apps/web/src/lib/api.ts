@@ -23,6 +23,7 @@ import {
   type ResponsiveRunPayload,
   type RunRecord,
   type RunSummary,
+  type ScanPlanRequest,
 } from '@sitelens/shared';
 
 export class ApiRequestError extends Error {
@@ -146,6 +147,7 @@ export async function createCrawlExternalRun(
   config: CrawlConfig,
   accessibility?: AccessibilityConfig,
   responsive?: ResponsiveConfig,
+  scanPlan?: ScanPlanRequest,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -156,6 +158,7 @@ export async function createCrawlExternalRun(
       config,
       ...(accessibility ? { accessibility } : {}),
       ...(responsive ? { responsive } : {}),
+      ...(scanPlan ? { scanPlan } : {}),
     }),
   });
 }
@@ -165,6 +168,7 @@ export async function createCrawlFixtureRun(
   config: CrawlConfig,
   accessibility?: AccessibilityConfig,
   responsive?: ResponsiveConfig,
+  scanPlan?: ScanPlanRequest,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -174,6 +178,7 @@ export async function createCrawlFixtureRun(
       config,
       ...(accessibility ? { accessibility } : {}),
       ...(responsive ? { responsive } : {}),
+      ...(scanPlan ? { scanPlan } : {}),
     }),
   });
 }

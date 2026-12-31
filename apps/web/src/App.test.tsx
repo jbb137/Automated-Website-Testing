@@ -148,6 +148,9 @@ const FAULTY_RUN: RunRecord = {
   overallOutcome: 'issues_found',
   moduleOutcomes: null,
   moduleResults: [],
+  scanPlanRequested: null,
+  moduleCoverageSummaries: [],
+  resourceAccounting: null,
   severityCounts: { critical: 0, high: 0, medium: 2, low: 0, info: 0 },
   artifacts: [
     {

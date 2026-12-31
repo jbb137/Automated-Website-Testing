@@ -183,6 +183,13 @@ Instead of calling `route.fulfill({ response })` directly onto the original URL 
 - **Persistence & endpoints (`apps/api` `0.4.0-phase3b1`):** Stores `responsive.json` atomically in `data/crawl-pages/<runId>/`, compact `responsiveSummary`/`overallOutcome`/`moduleOutcomes` on parent `data/runs/<runId>.json`, and serves `GET /api/runs/:runId/responsive` (`viewport`, `severity`, `classification`, `checkId`, `page`, `q`) plus viewport PNGs via `/api/runs/:runId/artifacts/:artifactId`.
 - **Dashboard overlays (`apps/web`):** `ResponsiveResultsView.tsx` renders unmodified PNG screenshots with toggleable read-only SVG bounding-box overlays (`viewBox` in CSS px matching the profile dimensions) and an expandable lightbox.
 
+## Phase 3B.1.1 Scan Planning, Accounting & Diagnostic Refinement
+
+- **Unified scan plan (`packages/shared/src/scan-plan.ts`, `packages/engine/src/crawl/scan-planner.ts`):** `Quick` (`400` req), `Balanced` (`1,200` req), `Comprehensive` (`3,000` req), and `Custom` strategies inside finite server-enforced hard limits (`50` pages / `3` depth / `4,000` req / `200 MB` / `900s` / `75 MB` screenshots). Supports per-module coverage (`all_eligible`, `representative`, `explicit_urls` strictly constrained to scope), deterministic planning reservations with unused-allowance redistribution, and `estimateScanWorkload()`.
+- **Structured resource accounting (`CrawlBudget.toResourceAccounting()`):** Tracks `topLevelNavigationAttempts`, `routedRequestAttempts`, `browserAllowedRequests`, `browserBlockedBeforeSend`, `guardedFetchAttempts`, `observedHttpResponses`, `redirectHopsFollowed`, `proxyConnectionsAccepted/Blocked`, `budgetUnitsConsumed`, `bytesTransferred/Forwarded`, and `screenshotBytesStored`. DNS/scope validation now precedes budget consumption in `browser-guard.ts`; final `syncProgressStats(true)`, `terminationReason`, `inspectionCoverage`, and `coverageSummary` run strictly **after** responsive completes.
+- **Responsive diagnostic refinement (`packages/engine/src/responsive/checks.ts`):** Correlates `horizontal_overflow` with its matching primary `oversized_element` and inheriting descendant text blocks under `relatedObservations[]` (leaving independent media/containers separate) and skips provably same-destination composite card/stretched-link overlaps.
+- **API (`0.5.0-phase3b11`):** Accepts optional `scanPlan` on `POST /api/runs`, syncs strategy limits immediately on queued crawl records, persists `scanPlanRequested`, `moduleCoverageSummaries`, and `resourceAccounting` backward-compatibly (`null`/`[]` defaults on legacy records).
+
 ## API Endpoints
 
 - `GET /api/health` — Live server health, active run ID, `externalScanEnabled`, `siteCrawlEnabled`, and real demo fixture reachability probe.

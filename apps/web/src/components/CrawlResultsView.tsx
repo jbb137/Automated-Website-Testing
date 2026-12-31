@@ -29,6 +29,7 @@ import {
 import { AccessibilityResultsView } from './AccessibilityResultsView.js';
 import { FindingGroupsList } from './FindingGroupsList.js';
 import { ResponsiveResultsView } from './ResponsiveResultsView.js';
+import { ScanPlanPanel } from './ScanPlanPanel.js';
 import { FindingsList } from './FindingsList.js';
 import { ScreenshotViewer } from './ScreenshotViewer.js';
 
@@ -247,6 +248,7 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
 
   return (
     <div className="space-y-4">
+      <ScanPlanPanel run={run} />
       {/* Overview Cards */}
       <section
         aria-label="Website crawl overview"
@@ -256,7 +258,7 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
           <div className="text-xs font-medium text-slate-500">Pages Inspected / Discovered</div>
           <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900">
             {progress?.pagesInspected ?? run.crawlPages.length}
-            <span className="text-base font-normal text-slate-400">
+            <span className="text-base font-normal text-slate-600">
               {' '}
               / {progress?.pagesDiscovered ?? run.crawlPages.length}
             </span>
@@ -323,7 +325,7 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
           <div className="text-xs font-medium text-slate-500">Broken Links (Unique / Total)</div>
           <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900">
             {linkSummary?.uniqueBrokenDestinations ?? 0}
-            <span className="text-base font-normal text-slate-400">
+            <span className="text-base font-normal text-slate-600">
               {' '}
               / {linkSummary?.brokenLinkOccurrences ?? 0}
             </span>
@@ -676,7 +678,7 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
               </div>
             ) : visibleLinks.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-10 text-center text-xs text-slate-500">
-                <Link2Off className="mb-2 h-6 w-6 text-slate-400" />
+                <Link2Off className="mb-2 h-6 w-6 text-slate-600" />
                 No links match the selected filter.
               </div>
             ) : (
@@ -697,9 +699,9 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
                         className="flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left text-xs hover:bg-slate-50"
                       >
                         {expanded ? (
-                          <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                          <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-600" />
                         ) : (
-                          <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                          <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-600" />
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -767,7 +769,7 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
                                       {hop.statusCode}
                                     </span>
                                     <span>{hop.fromUrl}</span>
-                                    <ArrowRight className="h-3 w-3 text-slate-400" />
+                                    <ArrowRight className="h-3 w-3 text-slate-600" />
                                     <span>{hop.toUrl}</span>
                                   </li>
                                 ))}

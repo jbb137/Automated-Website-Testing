@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import { EXCLUDED_PATH_MAX_COUNT, ExcludedPathSchema } from './diagnostics.js';
-import { DEFAULT_EXTERNAL_ALLOWED_METHODS, DEFAULT_EXTERNAL_ALLOWED_PORTS } from './url-policy.js';
 import { RedirectHopSchema } from './models-primitives.js';
+import { DEFAULT_EXTERNAL_ALLOWED_METHODS, DEFAULT_EXTERNAL_ALLOWED_PORTS } from './url-policy.js';
+import {
+  ExecutionStageSchema,
+  ResourceAccountingSchema,
+  SERVER_BUDGET_HARD_LIMITS,
+  type BudgetOverride,
+} from './scan-plan.js';
 
 export const ScanKindSchema = z.enum(['single_page', 'site_crawl']);
 export type ScanKind = z.infer<typeof ScanKindSchema>;
@@ -89,26 +95,50 @@ export type CrawlLimitsSnapshot = z.infer<typeof CrawlLimitsSnapshotSchema>;
 
 export function resolveCrawlLimitsSnapshot(
   config: CrawlConfig,
-  options: { isDemoFixture?: boolean } = {},
+  options: {
+    isDemoFixture?: boolean;
+    budgetOverride?: BudgetOverride;
+    strategyMaxRequests?: number;
+    strategyMaxTransferBytes?: number;
+    strategyMaxCrawlDurationMs?: number;
+    strategyMaxScreenshotBytes?: number;
+  } = {},
 ): CrawlLimitsSnapshot {
   const preset = CRAWL_PRESET_LIMITS[config.preset];
-  const maxPagesAttempted = Math.min(config.maxPages, preset.maxPages, MAX_CRAWL_PAGES_HARD_LIMIT);
+  const maxPagesAttempted = Math.min(config.maxPages, SERVER_BUDGET_HARD_LIMITS.maxPages);
+  const baseMaxRequests = options.strategyMaxRequests ?? preset.maxRequests;
+  const baseMaxTransfer = options.strategyMaxTransferBytes ?? preset.maxTransferBytes;
+  const baseMaxDuration = options.strategyMaxCrawlDurationMs ?? preset.maxCrawlDurationMs;
+  const baseMaxShots = options.strategyMaxScreenshotBytes ?? MAX_TOTAL_SCREENSHOT_BYTES_HARD_LIMIT;
+
   return {
     maxPagesAttempted,
-    maxDepth: Math.min(config.maxDepth, MAX_CRAWL_DEPTH_HARD_LIMIT),
+    maxDepth: Math.min(config.maxDepth, SERVER_BUDGET_HARD_LIMITS.maxDepth),
     maxDiscoveredUrls: MAX_DISCOVERED_URLS_HARD_LIMIT,
     maxQueueSize: MAX_QUEUE_SIZE_HARD_LIMIT,
     maxUniqueLinkChecks: config.checkBrokenLinks ? MAX_UNIQUE_LINK_CHECKS_HARD_LIMIT : 0,
-    maxRequests: preset.maxRequests,
-    maxTransferBytes: preset.maxTransferBytes,
-    maxTotalScreenshotBytes: MAX_TOTAL_SCREENSHOT_BYTES_HARD_LIMIT,
+    maxRequests: Math.min(
+      options.budgetOverride?.maxRequests ?? baseMaxRequests,
+      SERVER_BUDGET_HARD_LIMITS.maxRequests,
+    ),
+    maxTransferBytes: Math.min(
+      options.budgetOverride?.maxTransferBytes ?? baseMaxTransfer,
+      SERVER_BUDGET_HARD_LIMITS.maxTransferBytes,
+    ),
+    maxTotalScreenshotBytes: Math.min(
+      options.budgetOverride?.maxTotalScreenshotBytes ?? baseMaxShots,
+      SERVER_BUDGET_HARD_LIMITS.maxTotalScreenshotBytes,
+    ),
     maxRedirects: 5,
     pageNavigationTimeoutMs: 15_000,
     pageObservationWindowMs: options.isDemoFixture
       ? DEFAULT_DEMO_CRAWL_OBSERVATION_MS
       : DEFAULT_CRAWL_OBSERVATION_MS,
     pageRunTimeoutMs: 45_000,
-    maxCrawlDurationMs: preset.maxCrawlDurationMs,
+    maxCrawlDurationMs: Math.min(
+      options.budgetOverride?.maxCrawlDurationMs ?? baseMaxDuration,
+      SERVER_BUDGET_HARD_LIMITS.maxCrawlDurationMs,
+    ),
     requestDelayMs: options.isDemoFixture ? 0 : DEFAULT_CRAWL_REQUEST_DELAY_MS,
     maxRetries: 0,
     allowedMethods: [...DEFAULT_EXTERNAL_ALLOWED_METHODS],
@@ -187,6 +217,16 @@ export const CrawlProgressSchema = z.object({
   screenshotBytesStored: z.number().int().nonnegative().default(0),
   robotsStatus: RobotsStatusSchema.default('not_checked'),
   budgetExhaustions: z.array(BudgetExhaustionSummarySchema).default([]),
+  executionStage: ExecutionStageSchema.default('planning'),
+  activeModule: z.string().nullable().default(null),
+  activeViewportLabel: z.string().nullable().default(null),
+  a11yAnalyzed: z.number().int().nonnegative().default(0),
+  responsivePlanned: z.number().int().nonnegative().default(0),
+  responsiveCompleted: z.number().int().nonnegative().default(0),
+  remainingRequests: z.number().int().nonnegative().nullable().default(null),
+  remainingBytes: z.number().int().nonnegative().nullable().default(null),
+  remainingDurationMs: z.number().int().nonnegative().nullable().default(null),
+  resourceAccounting: ResourceAccountingSchema.nullable().default(null),
 });
 export type CrawlProgress = z.infer<typeof CrawlProgressSchema>;
 
@@ -213,6 +253,16 @@ export function emptyCrawlProgress(): CrawlProgress {
     screenshotBytesStored: 0,
     robotsStatus: 'not_checked',
     budgetExhaustions: [],
+    executionStage: 'planning',
+    activeModule: null,
+    activeViewportLabel: null,
+    a11yAnalyzed: 0,
+    responsivePlanned: 0,
+    responsiveCompleted: 0,
+    remainingRequests: null,
+    remainingBytes: null,
+    remainingDurationMs: null,
+    resourceAccounting: null,
   };
 }
 

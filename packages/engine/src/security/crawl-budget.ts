@@ -1,4 +1,4 @@
-import { DEFAULT_EXTERNAL_SCAN_LIMITS } from '@sitelens/shared';
+import { DEFAULT_EXTERNAL_SCAN_LIMITS, type ResourceAccounting } from '@sitelens/shared';
 
 export interface CrawlBudgetOptions {
   maxRequests?: number;
@@ -20,6 +20,13 @@ export interface CrawlBudgetStats {
   maxConnections: number;
   maxDurationMs: number;
   elapsedMs: number;
+  topLevelNavigationAttempts: number;
+  routedRequestAttempts: number;
+  browserAllowedRequests: number;
+  browserBlockedBeforeSend: number;
+  guardedFetchAttempts: number;
+  observedHttpResponses: number;
+  redirectHopsFollowed: number;
 }
 
 export class CrawlBudget {
@@ -37,6 +44,14 @@ export class CrawlBudget {
   private connectionLimitReached = false;
   private byteLimitReached = false;
   private timeLimitReached = false;
+
+  private topLevelNavigationAttempts = 0;
+  private routedRequestAttempts = 0;
+  private browserAllowedRequests = 0;
+  private browserBlockedBeforeSend = 0;
+  private guardedFetchAttempts = 0;
+  private observedHttpResponses = 0;
+  private redirectHopsFollowed = 0;
 
   constructor(options: CrawlBudgetOptions = {}) {
     this.maxRequests = options.maxRequests ?? DEFAULT_EXTERNAL_SCAN_LIMITS.maxRequests;
@@ -75,12 +90,48 @@ export class CrawlBudget {
     return true;
   }
 
+  recordTopLevelNavigationAttempt(): void {
+    this.topLevelNavigationAttempts += 1;
+  }
+
+  recordRoutedRequestAttempt(): void {
+    this.routedRequestAttempts += 1;
+  }
+
+  recordBrowserAllowed(): void {
+    this.browserAllowedRequests += 1;
+  }
+
+  recordBrowserBlocked(): void {
+    this.browserBlockedBeforeSend += 1;
+  }
+
+  recordGuardedFetchAttempt(): void {
+    this.guardedFetchAttempts += 1;
+  }
+
+  recordObservedHttpResponse(): void {
+    this.observedHttpResponses += 1;
+  }
+
+  recordRedirectHop(): void {
+    this.redirectHopsFollowed += 1;
+  }
+
   isTimeExpired(): boolean {
     if (Date.now() >= this.deadlineMs) {
       this.timeLimitReached = true;
       return true;
     }
     return false;
+  }
+
+  remainingRequests(): number {
+    return Math.max(0, this.maxRequests - this.requestsUsed);
+  }
+
+  remainingBytes(): number {
+    return Math.max(0, this.maxTransferBytes - this.bytesTransferred);
   }
 
   remainingMs(): number {
@@ -112,6 +163,43 @@ export class CrawlBudget {
       maxConnections: this.maxConnections,
       maxDurationMs: this.maxDurationMs,
       elapsedMs: Date.now() - this.startedAtMs,
+      topLevelNavigationAttempts: this.topLevelNavigationAttempts,
+      routedRequestAttempts: this.routedRequestAttempts,
+      browserAllowedRequests: this.browserAllowedRequests,
+      browserBlockedBeforeSend: this.browserBlockedBeforeSend,
+      guardedFetchAttempts: this.guardedFetchAttempts,
+      observedHttpResponses: this.observedHttpResponses,
+      redirectHopsFollowed: this.redirectHopsFollowed,
+    };
+  }
+
+  toResourceAccounting(extra: {
+    proxyConnectionsAccepted: number;
+    proxyConnectionsBlocked: number;
+    bytesForwarded: number;
+    screenshotBytesStored: number;
+    maxScreenshotBytes: number;
+  }): ResourceAccounting {
+    return {
+      topLevelNavigationAttempts: this.topLevelNavigationAttempts,
+      routedRequestAttempts: this.routedRequestAttempts,
+      browserAllowedRequests: this.browserAllowedRequests,
+      browserBlockedBeforeSend: this.browserBlockedBeforeSend,
+      guardedFetchAttempts: this.guardedFetchAttempts,
+      observedHttpResponses: this.observedHttpResponses,
+      redirectHopsFollowed: this.redirectHopsFollowed,
+      retryAttempts: 0,
+      budgetUnitsConsumed: this.requestsUsed,
+      maxBudgetUnits: this.maxRequests,
+      proxyConnectionsAccepted: extra.proxyConnectionsAccepted,
+      proxyConnectionsBlocked: extra.proxyConnectionsBlocked,
+      proxyVisibilityNote:
+        'Proxy connection counts include encrypted HTTPS CONNECT tunnels; inner HTTPS HTTP requests are counted at the browser routing layer.',
+      bytesTransferred: this.bytesTransferred,
+      bytesForwarded: extra.bytesForwarded,
+      maxTransferBytes: this.maxTransferBytes,
+      screenshotBytesStored: extra.screenshotBytesStored,
+      maxScreenshotBytes: extra.maxScreenshotBytes,
     };
   }
 }

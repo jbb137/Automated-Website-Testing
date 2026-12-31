@@ -183,7 +183,12 @@ export async function runResponsiveBenchmark(): Promise<ResponsiveBenchmarkRepor
         captureScreenshots: true,
       }),
     });
-    const faultyChecks = new Set((faulty.responsivePayload?.groups ?? []).map((g) => g.checkId));
+    const faultyChecks = new Set(
+      (faulty.responsivePayload?.groups ?? []).flatMap((g) => [
+        g.checkId,
+        ...g.relatedObservations.map((r) => r.checkId),
+      ]),
+    );
     await runCase(
       'R03',
       'Desktop clean vs mobile overflow detected',
@@ -343,11 +348,13 @@ export async function runResponsiveBenchmark(): Promise<ResponsiveBenchmarkRepor
             captureScreenshots: false,
           }),
         });
+        const allIds = (r.responsivePayload?.groups ?? []).flatMap((g) => [
+          g.checkId,
+          ...g.relatedObservations.map((rel) => rel.checkId),
+        ]);
         return {
-          passed: (r.responsivePayload?.groups ?? []).some(
-            (g) => g.checkId === 'unbroken_text_overflow',
-          ),
-          actualSummary: (r.responsivePayload?.groups ?? []).map((g) => g.checkId).join(','),
+          passed: allIds.includes('unbroken_text_overflow'),
+          actualSummary: allIds.join(','),
         };
       },
     );

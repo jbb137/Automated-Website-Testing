@@ -9,6 +9,7 @@ import type {
   ResponsiveConfig,
   RunRecord,
   ScanLimitsSnapshot,
+  ScanPlanRequest,
 } from '@sitelens/shared';
 import { AccessibilityResultsView } from '../components/AccessibilityResultsView.js';
 import { CrawlProgressPanel } from '../components/CrawlProgressPanel.js';
@@ -40,6 +41,8 @@ interface ScanWorkspaceProps {
   onAccessibilityConfigChange: (config: AccessibilityConfig) => void;
   responsiveConfig: ResponsiveConfig;
   onResponsiveConfigChange: (config: ResponsiveConfig) => void;
+  scanPlan: ScanPlanRequest;
+  onScanPlanChange: (plan: ScanPlanRequest) => void;
   externalScanEnabled: boolean;
   siteCrawlEnabled: boolean;
   externalScanLimits: ScanLimitsSnapshot | null;
@@ -79,6 +82,8 @@ export function ScanWorkspace({
   onAccessibilityConfigChange,
   responsiveConfig,
   onResponsiveConfigChange,
+  scanPlan,
+  onScanPlanChange,
   externalScanEnabled,
   siteCrawlEnabled,
   externalScanLimits,
@@ -167,6 +172,8 @@ export function ScanWorkspace({
           onAccessibilityConfigChange={onAccessibilityConfigChange}
           responsiveConfig={responsiveConfig}
           onResponsiveConfigChange={onResponsiveConfigChange}
+          scanPlan={scanPlan}
+          onScanPlanChange={onScanPlanChange}
           externalScanEnabled={externalScanEnabled}
           siteCrawlEnabled={siteCrawlEnabled}
           externalScanLimits={externalScanLimits}

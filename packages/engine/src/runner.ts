@@ -27,6 +27,7 @@ import {
   type ResponsiveConfig,
   type ResponsiveRunPayload,
   type ResponsiveSummary,
+  type ResourceAccounting,
   type ScanLimitation,
   type ScanLimitsSnapshot,
   type SiteOutcome,
@@ -69,7 +70,7 @@ import {
   buildHardenedChromiumArgs,
   type BrowserGuardState,
 } from './security/browser-guard.js';
-import type { CrawlBudget } from './security/crawl-budget.js';
+import { CrawlBudget } from './security/crawl-budget.js';
 import { startGuardProxy, type GuardProxyHandle } from './security/guard-proxy.js';
 import { validateExternalUrlWithDns, type DnsLookupFn } from './security/ip-check.js';
 
@@ -138,6 +139,7 @@ export interface EngineRunResult {
   overallOutcome: SiteOutcome | null;
   moduleOutcomes: UnifiedModuleOutcomes | null;
   moduleResults: TestModuleResult[];
+  resourceAccounting: ResourceAccounting | null;
   engineError: EngineError | null;
 }
 
@@ -295,6 +297,12 @@ export async function inspectPageInBrowser(
       const u = req.url();
       if (u.startsWith('http://') || u.startsWith('https://')) {
         observedRequestCount += 1;
+      }
+    });
+    resources.page.on('response', (res) => {
+      const u = res.url();
+      if (u.startsWith('http://') || u.startsWith('https://')) {
+        input.budget?.recordObservedHttpResponse();
       }
     });
 
@@ -618,6 +626,7 @@ export async function inspectPageInBrowser(
       overallOutcome: moduleOutcomes.overallOutcome,
       moduleOutcomes,
       moduleResults,
+      resourceAccounting: null,
       engineError: null,
     };
   } catch (error: unknown) {
@@ -708,6 +717,7 @@ export async function inspectPageInBrowser(
               ),
             ]
           : [],
+      resourceAccounting: null,
       engineError: {
         code,
         message: message.slice(0, 1000),
@@ -813,10 +823,20 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
           responsive: null,
         }),
         moduleResults: [],
+        resourceAccounting: null,
         engineError: null,
       };
     }
   }
+
+  const sharedBudget = isStrictPublic
+    ? new CrawlBudget({
+        maxRequests: limits.maxRequests,
+        maxTransferBytes: limits.maxTransferBytes,
+        maxDurationMs: limits.runTimeoutMs,
+        maxConnections: Math.max(limits.maxRequests * 2, 120),
+      })
+    : undefined;
 
   const resources: {
     guardProxy: GuardProxyHandle | null;
@@ -834,6 +854,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
         allowedMethods: limits.allowedMethods,
         maxRequests: limits.maxRequests,
         maxTransferBytes: limits.maxTransferBytes,
+        budget: sharedBudget,
         lookupFn: input.lookupFn,
         allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
       });
@@ -860,6 +881,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       urlPolicy,
       browser: resources.browser,
       guardProxy: resources.guardProxy,
+      budget: sharedBudget,
       pageDepth: 0,
       isStartingPage: true,
       viewport,
@@ -879,8 +901,26 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       onStep: input.onStep,
     });
 
+    const buildSingleAccounting = (extraShotBytes: number): ResourceAccounting | null => {
+      if (!sharedBudget) return null;
+      const pStats = resources.guardProxy?.getStats();
+      return sharedBudget.toResourceAccounting({
+        proxyConnectionsAccepted: pStats?.connectionsAccepted ?? 0,
+        proxyConnectionsBlocked: pStats?.connectionsBlocked ?? 0,
+        bytesForwarded: pStats?.bytesForwarded ?? 0,
+        screenshotBytesStored:
+          (primaryResult.screenshot?.buffer.byteLength ?? 0) +
+          primaryResult.elementScreenshots.reduce((s, x) => s + x.buffer.byteLength, 0) +
+          extraShotBytes,
+        maxScreenshotBytes: MAX_TOTAL_SCREENSHOT_BYTES_HARD_LIMIT,
+      });
+    };
+
     if (!input.responsive?.enabled) {
-      return primaryResult;
+      return {
+        ...primaryResult,
+        resourceAccounting: buildSingleAccounting(0),
+      };
     }
 
     const respStartMs = Date.now();
@@ -966,6 +1006,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
         screenshotTimeoutMs,
         screenshotBudget: respScreenshotBudget,
         guardProxy: resources.guardProxy,
+        budget: sharedBudget,
         lookupFn: input.lookupFn,
         allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
         abortSignal: input.abortSignal,
@@ -1017,6 +1058,9 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       overallOutcome: finalModuleOutcomes.overallOutcome,
       moduleOutcomes: finalModuleOutcomes,
       moduleResults: updatedModuleResults,
+      resourceAccounting: buildSingleAccounting(
+        responsiveScreenshots.reduce((s, x) => s + x.buffer.byteLength, 0),
+      ),
     };
   } catch (error: unknown) {
     const completedAtMs = Date.now();
@@ -1050,6 +1094,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
+      resourceAccounting: null,
       engineError: {
         code: 'ENGINE_EXECUTION_ERROR',
         message: message.slice(0, 1000),

@@ -181,6 +181,7 @@ export const MultiPageFixtureIdSchema = z.enum([
   'multipage-demo',
   'a11y-multipage-demo',
   'responsive-multipage-demo',
+  'heavy-multipage-demo',
 ]);
 export type MultiPageFixtureId = z.infer<typeof MultiPageFixtureIdSchema>;
 
@@ -223,6 +224,17 @@ export const RESPONSIVE_MULTI_PAGE_DEMO_TARGET: MultiPageFixtureTarget = {
   isResponsiveFixture: true,
 };
 
+export const HEAVY_MULTI_PAGE_DEMO_TARGET: MultiPageFixtureTarget = {
+  id: 'heavy-multipage-demo',
+  name: 'Resource-Heavy Multi-Page Site (8 Pages)',
+  description:
+    'Controlled local 8-page website with shared CSS, JS, images, and local font assets (~55–65 subresources/render) plus a stretched-link card pattern, mobile overflow, 404 image, and missing alt defect.',
+  path: '/heavy/',
+  isControlledFixture: true,
+  isAccessibilityFixture: true,
+  isResponsiveFixture: true,
+};
+
 export function resolveMultiPageFixtureUrl(
   origin: string = DEFAULT_DEMO_SITE_ORIGIN,
   fixtureId: MultiPageFixtureId = 'multipage-demo',
@@ -233,7 +245,9 @@ export function resolveMultiPageFixtureUrl(
       ? A11Y_MULTI_PAGE_DEMO_TARGET
       : fixtureId === 'responsive-multipage-demo'
         ? RESPONSIVE_MULTI_PAGE_DEMO_TARGET
-        : MULTI_PAGE_DEMO_TARGET;
+        : fixtureId === 'heavy-multipage-demo'
+          ? HEAVY_MULTI_PAGE_DEMO_TARGET
+          : MULTI_PAGE_DEMO_TARGET;
   return `${normalizedOrigin}${target.path}`;
 }
 

@@ -532,6 +532,7 @@ export async function guardedFetch(options: GuardedFetchOptions): Promise<Guarde
     const remainingTime = options.budget
       ? Math.min(timeoutMs, Math.max(500, options.budget.remainingMs()))
       : timeoutMs;
+    options.budget?.recordGuardedFetchAttempt();
     let rawRes: RawSingleResponse;
     try {
       rawRes = await performSingleRequestViaProxy(validation.url, currentMethod, {
@@ -559,6 +560,7 @@ export async function guardedFetch(options: GuardedFetchOptions): Promise<Guarde
       };
     }
 
+    options.budget?.recordObservedHttpResponse();
     const proxyLimitHeader = headerAsString(rawRes.headers['x-sitelens-proxy-limit']);
     const expectedPrefix = `${options.proxy.limitToken}:`;
     if (rawRes.statusCode === 429 && proxyLimitHeader?.startsWith(expectedPrefix)) {
@@ -640,6 +642,7 @@ export async function guardedFetch(options: GuardedFetchOptions): Promise<Guarde
     }
 
     hops += 1;
+    options.budget?.recordRedirectHop();
     currentUrlString = nextString;
     if (rawRes.statusCode === 303) {
       currentMethod = 'GET';

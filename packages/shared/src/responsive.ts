@@ -271,6 +271,17 @@ export const ResponsiveOccurrenceSchema = z.object({
 });
 export type ResponsiveOccurrence = z.infer<typeof ResponsiveOccurrenceSchema>;
 
+export const RelatedResponsiveObservationSchema = z.object({
+  checkId: ResponsiveCheckIdSchema,
+  selector: z.string().min(1),
+  boundingBox: ResponsiveBoundingBoxSchema.nullable().default(null),
+  measuredOverflowPx: z.number().nonnegative().nullable().default(null),
+  cssProperties: z.record(z.string(), z.string()).default({}),
+  observation: z.string().min(1),
+  reason: z.string().min(1),
+});
+export type RelatedResponsiveObservation = z.infer<typeof RelatedResponsiveObservationSchema>;
+
 export const ResponsiveFindingGroupSchema = z.object({
   groupId: z.string().min(1),
   fingerprint: z.string().min(1),
@@ -296,6 +307,8 @@ export const ResponsiveFindingGroupSchema = z.object({
   affectedViewports: z.array(ResponsiveProfileIdSchema).default([]),
   occurrences: z.array(ResponsiveOccurrenceSchema).default([]),
   occurrencesTruncated: z.boolean().default(false),
+  relatedObservations: z.array(RelatedResponsiveObservationSchema).default([]),
+  noiseCategory: z.string().nullable().default(null),
   limitations: z.array(z.string()).default([]),
   browserEngine: z.string().default('chromium'),
   browserVersion: z.string().default('unknown'),
