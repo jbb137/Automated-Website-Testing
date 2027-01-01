@@ -241,13 +241,17 @@ export function buildAccessibilityRunPayload(
     }
   }
 
+  const skippedRestrictedFrames =
+    summary.crossOriginFramesSkipped + summary.inaccessibleFramesSkipped;
   summary.coverageLabel =
     status === 'completed'
       ? summary.uniqueViolationRuleGroups === 0
         ? 'No automated accessibility violations detected'
         : 'Automated accessibility violations detected'
       : status === 'partial'
-        ? 'Accessibility analysis partially completed'
+        ? summary.pagesAnalyzed > 0 && summary.pagesSkipped === 0 && skippedRestrictedFrames > 0
+          ? `All ${summary.pagesAnalyzed} page(s) analyzed (${skippedRestrictedFrames} cross-origin/inaccessible frame(s) skipped)`
+          : 'Accessibility analysis partially completed'
         : status === 'cancelled'
           ? 'Accessibility analysis cancelled'
           : 'Accessibility analysis unavailable';

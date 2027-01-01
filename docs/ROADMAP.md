@@ -72,8 +72,13 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 ## Phase 3B.2 — Cross-Browser Compatibility Analysis (Desktop Engines) _(Current)_
 
 - Genuine Playwright-managed desktop **Chromium**, **Firefox**, and **WebKit** (`1280×720 @1x`) compatibility checks sharing the existing `guard-proxy`, `CrawlBudget`, `ScanPlan`, and Chromium baseline reuse.
-- Live availability detection (`GET /api/browsers`, never auto-downloading), Firefox/WebKit safety parity, `X-SiteLens-Proxy-Auth` `407` challenge filtering, WebKit duplicate post-404 abort deduplication, Fixtures A–F (`/xb/*`), active **Cross-Browser** sidebar module with side-by-side comparison & lightbox, Page × Browser Matrix, and `npm run benchmark:cross-browser` (`17/17`).
+- Live availability detection (`GET /api/browsers`, never auto-downloading), Firefox/WebKit safety parity, `X-SiteLens-Proxy-Auth` `407` challenge filtering, WebKit duplicate post-404 abort deduplication, Fixtures A–F (`/xb/*`), active **Cross-Browser** sidebar module with side-by-side comparison & lightbox, Page × Browser Matrix, and `npm run benchmark:cross-browser`.
 - Fixed both Phase 3B.1.1 follow-ups (true per-page `fullyAnalyzedPages` / `partiallyAnalyzedPages` / `unattemptedPages` counts, and dynamic strategy screenshot cap label in `ScanLauncher.tsx`).
+
+## Phase 3B.2.1 — Cross-Browser Diagnostic Accuracy & Targeted Refinement _(Current)_
+
+- Engine-independent `requestRecords` outcome attribution (`WeakMap<object>` from `browser-guard.ts` → `network-failures.ts`) normalizing browser-specific failure strings (`net::ERR_FAILED`, `NS_ERROR_FAILURE`, `Blocked by Web Inspector`, etc.) by attributed outcome rather than string suppression.
+- Conservative `Needs Verification` classification for ambiguous allowed transport errors, honest `not_observed` vs. HTTP `200` comparison outcomes, explicit `shared_across_engines` vs. `browser_specific` separation (`isDuplicateOfCore`), clarified Accessibility skipped-frame partial wording, `/xb/policy-blocked`, `/xb/ambiguous-transport`, `/xb/conditional-asset` fixtures, and `22/22` cross-browser benchmark suite.
 
 ## Phase 3C+ — SQLite Persistence, Projects & Performance _(Next)_
 

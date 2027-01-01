@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { FindingClassificationSchema, FindingSeveritySchema } from './models-primitives.js';
 
-export const CROSS_BROWSER_MODULE_VERSION = '1.0.0';
+export const CROSS_BROWSER_MODULE_VERSION = '1.1.0';
 export const CROSS_BROWSER_DEFAULT_TIMEOUT_MS = 20_000;
 export const CROSS_BROWSER_VIEWPORT = {
   width: 1280,
@@ -179,6 +179,53 @@ export const CrossBrowserEngineMetricsSchema = z.object({
 });
 export type CrossBrowserEngineMetrics = z.infer<typeof CrossBrowserEngineMetricsSchema>;
 
+export const RequestOutcomeKindSchema = z.enum([
+  'completed',
+  'http_error',
+  'transport_failure',
+  'blocked_method_policy',
+  'blocked_security_policy',
+  'blocked_budget',
+  'aborted_cancelled',
+  'aborted_timeout',
+  'aborted_teardown',
+  'blocked_environment',
+  'unknown',
+  'not_observed',
+]);
+export type RequestOutcomeKind = z.infer<typeof RequestOutcomeKindSchema>;
+
+export const CrossBrowserFindingScopeSchema = z.enum([
+  'browser_specific',
+  'shared_across_engines',
+  'single_engine_unconfirmed',
+  'policy_or_scanner_limitation',
+]);
+export type CrossBrowserFindingScope = z.infer<typeof CrossBrowserFindingScopeSchema>;
+
+export const CrossBrowserRequestRecordSchema = z.object({
+  url: z.string().min(1),
+  method: z.string().min(1),
+  resourceType: z.string().min(1),
+  isMainFrame: z.boolean().default(true),
+  outcome: RequestOutcomeKindSchema,
+  httpStatus: z.number().int().min(100).max(599).nullable().default(null),
+  policyReasonCode: z.string().nullable().default(null),
+  originalError: z.string().nullable().default(null),
+});
+export type CrossBrowserRequestRecord = z.infer<typeof CrossBrowserRequestRecordSchema>;
+
+export const ComparisonEngineOutcomeSchema = z.object({
+  engine: BrowserEngineIdSchema,
+  outcome: RequestOutcomeKindSchema,
+  httpStatus: z.number().int().min(100).max(599).nullable().default(null),
+  method: z.string().nullable().default(null),
+  resourceType: z.string().nullable().default(null),
+  originalError: z.string().nullable().default(null),
+  policyReasonCode: z.string().nullable().default(null),
+});
+export type ComparisonEngineOutcome = z.infer<typeof ComparisonEngineOutcomeSchema>;
+
 export const CrossBrowserEngineObservationSchema = z.object({
   checkId: CrossBrowserCheckIdSchema,
   signature: z.string().min(1),
@@ -189,6 +236,15 @@ export const CrossBrowserEngineObservationSchema = z.object({
   isPolicyOrBudgetInduced: z.boolean().default(false),
   isConfirmedFailure: z.boolean().default(false),
   rawSnippet: z.string().default(''),
+  method: z.string().nullable().optional(),
+  resourceType: z.string().nullable().optional(),
+  httpStatus: z.number().int().min(100).max(599).nullable().optional(),
+  requestOutcome: RequestOutcomeKindSchema.optional(),
+  policyReasonCode: z.string().nullable().optional(),
+  originalError: z.string().nullable().optional(),
+  frameContext: z.string().nullable().optional(),
+  classificationHint: FindingClassificationSchema.optional(),
+  reasonForClassification: z.string().nullable().optional(),
 });
 export type CrossBrowserEngineObservation = z.infer<typeof CrossBrowserEngineObservationSchema>;
 
@@ -224,6 +280,7 @@ export const CrossBrowserPageEngineCellSchema = z.object({
   screenshotSizeBytes: z.number().int().nonnegative().nullable().default(null),
   capturedAt: z.string().datetime().nullable().default(null),
   observations: z.array(CrossBrowserEngineObservationSchema).default([]),
+  requestRecords: z.array(CrossBrowserRequestRecordSchema).default([]),
   limitations: z.array(z.string()).default([]),
   errorMessage: z.string().nullable().default(null),
 });
@@ -272,6 +329,10 @@ export const CrossBrowserFindingGroupSchema = z.object({
   occurrences: z.array(CrossBrowserOccurrenceSchema).default([]),
   occurrencesTruncated: z.boolean().default(false),
   correlatedHint: z.string().nullable().default(null),
+  scopeKind: CrossBrowserFindingScopeSchema.optional(),
+  classificationReason: z.string().nullable().optional(),
+  comparisonOutcomes: z.array(ComparisonEngineOutcomeSchema).default([]),
+  isDuplicateOfCore: z.boolean().default(false),
   limitations: z.array(z.string()).default([]),
 });
 export type CrossBrowserFindingGroup = z.infer<typeof CrossBrowserFindingGroupSchema>;
@@ -302,6 +363,8 @@ export const CrossBrowserSummarySchema = z.object({
   screenshotsCaptured: z.number().int().nonnegative().default(0),
   uniqueDetectedIssueGroups: z.number().int().nonnegative().default(0),
   totalDetectedOccurrences: z.number().int().nonnegative().default(0),
+  browserSpecificIssueGroups: z.number().int().nonnegative().default(0),
+  sharedIssueGroups: z.number().int().nonnegative().default(0),
   uniqueNeedsVerificationGroups: z.number().int().nonnegative().default(0),
   totalNeedsVerificationOccurrences: z.number().int().nonnegative().default(0),
   uniqueLimitationGroups: z.number().int().nonnegative().default(0),
@@ -347,6 +410,8 @@ export function emptyCrossBrowserSummary(
     screenshotsCaptured: 0,
     uniqueDetectedIssueGroups: 0,
     totalDetectedOccurrences: 0,
+    browserSpecificIssueGroups: 0,
+    sharedIssueGroups: 0,
     uniqueNeedsVerificationGroups: 0,
     totalNeedsVerificationOccurrences: 0,
     uniqueLimitationGroups: 0,

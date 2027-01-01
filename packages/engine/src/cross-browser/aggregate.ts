@@ -163,6 +163,10 @@ export function buildCrossBrowserRunPayload(input: {
             occurrences: [],
             occurrencesTruncated: false,
             correlatedHint: f.correlatedHint,
+            scopeKind: f.scopeKind,
+            classificationReason: f.classificationReason,
+            comparisonOutcomes: [...f.comparisonOutcomes],
+            isDuplicateOfCore: f.isDuplicateOfCore,
             limitations: [],
           },
           seenPages: new Set(),
@@ -187,7 +191,7 @@ export function buildCrossBrowserRunPayload(input: {
         entry.group.affectedPages.push(pageUrl);
         entry.group.affectedPageCount = entry.seenPages.size;
       }
-      if (f.classification === 'detected_issue') {
+      if (f.classification === 'detected_issue' && f.scopeKind !== 'shared_across_engines') {
         affectedPagesSet.add(pageUrl);
       }
 
@@ -281,8 +285,13 @@ export function buildCrossBrowserRunPayload(input: {
 
   for (const g of groups) {
     if (g.classification === 'detected_issue') {
-      summary.uniqueDetectedIssueGroups += 1;
-      summary.totalDetectedOccurrences += g.occurrenceCount;
+      if (g.scopeKind === 'shared_across_engines') {
+        summary.sharedIssueGroups += 1;
+      } else {
+        summary.uniqueDetectedIssueGroups += 1;
+        summary.browserSpecificIssueGroups += 1;
+        summary.totalDetectedOccurrences += g.occurrenceCount;
+      }
     } else if (g.classification === 'potential_issue') {
       summary.uniqueNeedsVerificationGroups += 1;
       summary.totalNeedsVerificationOccurrences += g.occurrenceCount;
@@ -296,12 +305,14 @@ export function buildCrossBrowserRunPayload(input: {
   summary.coverageLabel =
     status === 'completed'
       ? summary.uniqueDetectedIssueGroups === 0
-        ? 'No compatibility issues detected in completed browser checks'
-        : 'Cross-browser compatibility issues detected'
+        ? summary.sharedIssueGroups > 0
+          ? `No browser-specific compatibility defects detected (${summary.sharedIssueGroups} shared defect(s) noted across all engines)`
+          : 'No compatibility issues detected in completed browser checks'
+        : `${summary.uniqueDetectedIssueGroups} browser-specific compatibility issue group(s) detected`
       : status === 'partial'
         ? summary.uniqueDetectedIssueGroups === 0
-          ? 'Partial cross-browser checks completed — no issues detected in completed checks'
-          : 'Cross-browser analysis partially completed with issues detected'
+          ? 'Partial cross-browser checks completed — no browser-specific defects detected in completed checks'
+          : 'Cross-browser analysis partially completed with compatibility issues detected'
         : status === 'cancelled'
           ? 'Cross-browser analysis cancelled'
           : 'Cross-browser analysis unavailable';

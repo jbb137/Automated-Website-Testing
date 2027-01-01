@@ -115,13 +115,19 @@ describe('Phase 3B.2 Cross-Browser Compatibility Analysis', () => {
           rawSnippet: '',
         },
       ],
+      requestRecords: [],
       limitations: [],
       errorMessage: null,
     };
 
     const singleFindings = compareCrossBrowserPageCells('https://example.test/', [singleCell]);
-    expect(singleFindings).toHaveLength(1);
-    expect(singleFindings[0]!.title).not.toMatch(/Browser-specific/i);
+    const detected = singleFindings.filter((f) => f.classification === 'detected_issue');
+    const limitations = singleFindings.filter((f) => f.classification === 'scan_limitation');
+    expect(detected).toHaveLength(1);
+    expect(detected[0]!.title).not.toMatch(/Browser-specific/i);
+    expect(limitations).toHaveLength(1);
+    expect(limitations[0]!.scopeKind).toBe('policy_or_scanner_limitation');
+    expect(limitations[0]!.severity).toBe('info');
 
     const ffDiffTitle: CrossBrowserPageEngineCell = {
       ...singleCell,
@@ -483,4 +489,107 @@ describe('Phase 3B.2 Cross-Browser Compatibility Analysis', () => {
     expect(parsedLegacy.crossBrowserConfig).toBeNull();
     expect(parsedLegacy.crossBrowserSummary).toBeNull();
   }, 60_000);
+
+  it('Phase 3B.2.1: attributes policy-blocked POST identically across Chromium, Firefox, and WebKit with 0 confirmed defects', async () => {
+    const res = await crawlWebsite({
+      startUrl: `${demoSite.origin}/xb/policy-blocked`,
+      urlPolicy: 'allow_demo_origin',
+      isDemoFixture: true,
+      respectRobotsTxt: false,
+      config: {
+        preset: 'quick',
+        maxPages: 1,
+        maxDepth: 1,
+        checkBrokenLinks: false,
+        captureScreenshots: true,
+        excludedPaths: [],
+      },
+      crossBrowser: { enabled: true, engines: [...ALL_ENGINES], captureScreenshots: true },
+    });
+    expect(res.executionStatus).toBe('completed');
+    expect(res.crossBrowserSummary?.uniqueDetectedIssueGroups).toBe(0);
+    expect(res.crossBrowserSummary?.uniqueLimitationGroups).toBeGreaterThanOrEqual(1);
+    const policyGroup = res.crossBrowserPayload?.groups.find(
+      (g) => g.classification === 'scan_limitation' && g.affectedEngines.length === 3,
+    );
+    expect(policyGroup).toBeTruthy();
+    expect(policyGroup?.scopeKind).toBe('policy_or_scanner_limitation');
+    expect(
+      policyGroup?.comparisonOutcomes.every((o) => o.outcome === 'blocked_method_policy'),
+    ).toBe(true);
+  }, 60_000);
+
+  it('Phase 3B.2.1: classifies ambiguous allowed transport failure as Needs Verification, preserves conditional 404 without fake 200, and separates shared Fixture E defects', async () => {
+    // 1. Ambiguous transport failure (TCP reset in Chromium; not requested by Firefox/WebKit)
+    const amb = await runWebsiteScan({
+      targetUrl: `${demoSite.origin}/xb/ambiguous-transport`,
+      urlPolicy: 'allow_demo_origin',
+      crossBrowser: { enabled: true, engines: [...ALL_ENGINES], captureScreenshots: true },
+    });
+    const ambGroup = amb.crossBrowserPayload?.groups.find((g) => g.checkId === 'resource_failure');
+    expect(ambGroup?.classification).toBe('potential_issue');
+    expect(ambGroup?.confidence).toBe('requires_manual_verification');
+    expect(amb.crossBrowserSummary?.uniqueDetectedIssueGroups).toBe(0);
+    expect(ambGroup?.comparisonOutcomes.find((o) => o.engine === 'firefox')?.outcome).toBe(
+      'not_observed',
+    );
+
+    // 2. Conditional WebKit-only HTTP 404 (Chromium & Firefox never requested it -> not_observed!)
+    const cond = await runWebsiteScan({
+      targetUrl: `${demoSite.origin}/xb/conditional-asset`,
+      urlPolicy: 'allow_demo_origin',
+      crossBrowser: { enabled: true, engines: [...ALL_ENGINES], captureScreenshots: true },
+    });
+    const condGroup = cond.crossBrowserPayload?.groups.find(
+      (g) => g.checkId === 'resource_failure',
+    );
+    expect(condGroup?.classification).toBe('detected_issue');
+    expect(condGroup?.affectedEngines).toEqual(['webkit']);
+    expect(condGroup?.comparisonOutcomes.find((o) => o.engine === 'chromium')?.outcome).toBe(
+      'not_observed',
+    );
+    expect(condGroup?.comparisonOutcomes.find((o) => o.engine === 'firefox')?.outcome).toBe(
+      'not_observed',
+    );
+
+    // 3. Shared defect across all 3 engines in Fixture E separated from browser-specific defect
+    const mixed = await runWebsiteScan({
+      targetUrl: `${demoSite.origin}/xb/mixed`,
+      urlPolicy: 'allow_demo_origin',
+      crossBrowser: { enabled: true, engines: [...ALL_ENGINES], captureScreenshots: false },
+    });
+    expect(mixed.crossBrowserSummary?.browserSpecificIssueGroups).toBe(1);
+    expect(mixed.crossBrowserSummary?.sharedIssueGroups).toBeGreaterThanOrEqual(1);
+    const shared404 = mixed.crossBrowserPayload?.groups.find(
+      (g) => g.checkId === 'resource_failure' && g.scopeKind === 'shared_across_engines',
+    );
+    expect(shared404?.isDuplicateOfCore).toBe(true);
+    expect(shared404?.affectedEngines).toEqual(['chromium', 'firefox', 'webkit']);
+
+    // 4. Resource-limited /heavy/ 8-page cross-browser scan stays partial with zero fake compatibility defects
+    const limited = await crawlWebsite({
+      startUrl: `${demoSite.origin}/heavy/`,
+      urlPolicy: 'allow_demo_origin',
+      isDemoFixture: true,
+      respectRobotsTxt: false,
+      config: {
+        preset: 'standard',
+        maxPages: 10,
+        maxDepth: 2,
+        checkBrokenLinks: false,
+        captureScreenshots: true,
+        excludedPaths: [],
+      },
+      scanPlan: {
+        strategy: 'custom',
+        crossBrowserCoverage: { mode: 'all_eligible', maxSelectedPages: 10, selectedUrls: [] },
+        budgetOverride: { maxRequests: 650 },
+        prioritizeSecondaryBudget: true,
+      },
+      crossBrowser: { enabled: true, engines: [...ALL_ENGINES], captureScreenshots: true },
+    });
+    expect(limited.inspectionCoverage).toBe('partial');
+    expect(limited.crossBrowserSummary?.unattemptedCombinations ?? 0).toBeGreaterThan(0);
+    expect(limited.crossBrowserSummary?.uniqueDetectedIssueGroups).toBe(0);
+  }, 90_000);
 });

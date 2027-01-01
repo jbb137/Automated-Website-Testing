@@ -1,7 +1,7 @@
 # Project Status — SiteLens QA
 
-**Last Updated:** 2026-12-31  
-**Current Milestone:** Phase 3B.2 (Cross-Browser Compatibility Analysis — Desktop Engines) — **Complete (Awaiting Review)**
+**Last Updated:** 2027-01-01  
+**Current Milestone:** Phase 3B.2.1 (Cross-Browser Diagnostic Accuracy & Targeted Refinement — `v0.6.1-phase3b21`) — **Complete (Awaiting Review)**
 
 ## Completed Milestones
 
@@ -10,17 +10,15 @@
 - **Phase 3A — Automated Accessibility Testing:** Committed & pushed (`c8a37ec` on `origin/main`).
 - **Phase 3B.1 — Responsive Testing & Multi-Viewport Analysis (Chromium):** Committed **locally** (`48c538d`, `SITELENS_SKIP_AUTO_PUSH='1'`).
 - **Phase 3B.1.1 — Intelligent Scan Planning, Resource Management & Diagnostic Refinement:** Committed **locally** (`6265e2e`, `SITELENS_SKIP_AUTO_PUSH='1'`).
-- **Phase 3B.2 — Cross-Browser Compatibility Analysis (Uncommitted, Awaiting Review):**
-  - **Genuine multi-engine desktop testing (`packages/shared/src/cross-browser.ts`, `packages/engine/src/cross-browser/`):** Runs real Playwright-managed **Chromium (`161.0.8219.4`)**, **Firefox (`162.0.1`)**, and **WebKit (`27.2`)** at `1280×720 @1x` (`en-US`, `America/New_York`, `light`). Reuses primary Chromium baseline results and screenshots with zero extra navigations; launches each secondary engine `Browser` once per run with fresh isolated `BrowserContext` per page inside the shared `guard-proxy`, `CrawlBudget`, and screenshot storage cap.
-  - **Browser availability (`GET /api/browsers`):** Detects local installed/launchable binaries (`available` / `not_installed` / `launch_failed` / `unsupported_host`, 60s cache, never auto-downloads during scans, never substitutes Chromium). Unavailable engines produce `partial`/`unavailable` cells (`outcome: 'none'`), never website defects.
-  - **Cross-engine safety & diagnostic bug fixes uncovered by testing:**
-    - Removed `'dom.serviceWorkers.enabled': false` from `buildHardenedFirefoxUserPrefs()` (empirically proved it disabled `context.route()`/`page.route()` in Playwright Firefox 162; service workers stay blocked via `newContext({ serviceWorkers: 'block' })`).
-    - Stamped unforgeable per-run `X-SiteLens-Proxy-Auth` token on `guard-proxy.ts` `407` challenges so Firefox's initial Basic-auth handshake is never reported as a website defect.
-    - Deduplicated WebKit's secondary `"Load request cancelled"` abort when an HTTP `>= 400` response was already recorded for the exact same URL.
-  - **Phase 3B.1.1 follow-ups fixed:** Replaced `Math.floor(completedCombinations / profiles.length)` in `crawler.ts` with true per-page `fullyAnalyzedPages`/`partiallyAnalyzedPages`/`unattemptedPages` from `responsive/aggregate.ts`, and replaced hardcoded `"25 MB cap"` in `ScanLauncher.tsx` with dynamic `effectiveMaxScreenshotBytes`.
-  - **Controlled Fixtures A–F & benchmark:** Added `/xb/healthy`, `/xb/js-fault` (Firefox-only TypeError), `/xb/resource-fault` (WebKit-only HTTP 404 CSS), `/xb/legit-diff` (native controls), `/xb/mixed` (4-module combined), `/xb/multipage/` (5-page crawl with shared Firefox JS fault + WebKit 404 CSS), and `npm run benchmark:cross-browser` (`17/17` passed).
-  - **API (`0.6.0-phase3b2`) & Dashboard:** Added `GET /api/browsers`, `GET /api/runs/:runId/cross-browser`, `cross-browser.json` atomic persistence, active **Cross-Browser** sidebar route (`CrossBrowserPage.tsx`), `CrossBrowserResultsView.tsx` (Findings, Side-by-Side Comparison + lightbox, Page × Browser Matrix, Engine Availability & Metrics), opt-in launcher toggle (default off) + workload estimator XB rows, `XB` / `No XB` Run History badges, and fixed `1` `axe-core` `label-content-name-mismatch` violation (`0` violations across `8` audited views, `0` console errors).
-  - **Validation:** `106/106` Vitest tests (`15/15` files), `1/1` E2E, `14/14` Phase 2D benchmark, `19/19` Phase 3A `benchmark:a11y`, `21/21` Phase 3B.1 `benchmark:responsive`, `11/11` Phase 3B.1.1 `benchmark:resources`, `17/17` Phase 3B.2 `benchmark:cross-browser`. `data/runs/` (`88` JSON files) untouched. Zero new npm dependencies (`$0.00` spent).
+- **Phase 3B.2 — Cross-Browser Compatibility Analysis (Desktop Engines):** Committed **locally** (`1e5e796`, `SITELENS_SKIP_AUTO_PUSH='1'`) as pre-3B.2.1 baseline.
+  - Genuine Playwright-managed **Chromium (`161.0.8219.4`)**, **Firefox (`162.0.1`)**, and **WebKit (`27.2`)** at `1280×720 @1x` (`en-US`, `America/New_York`, `light`) reusing primary Chromium baseline results and screenshots inside the shared `guard-proxy` and `CrawlBudget`.
+  - Live availability detection (`GET /api/browsers`), Firefox 162 `dom.serviceWorkers.enabled` pref fix, `X-SiteLens-Proxy-Auth` `407` challenge filtering, WebKit post-404 abort deduplication, Fixtures A–F, active **Cross-Browser** sidebar module, and Phase 3B.1.1 follow-ups.
+- **Phase 3B.2.1 — Cross-Browser Diagnostic Accuracy & Targeted Refinement (`v0.6.1-phase3b21`, Uncommitted, Awaiting Review):**
+  - **Engine-independent request outcome attribution (`context.ts`, `browser-guard.ts`, `network-failures.ts`, `runner.ts`, `cross-browser/runner.ts`):** Attaches a `WeakMap<object>` (plus 5s fallback) linking `browser-guard.ts` `onBlockedRequest()` directly to `network-failures.ts` `requestfailed` events. Records structured `requestRecords` (`completed`, `http_error`, `blocked_method_policy`, `blocked_security_policy`, `blocked_budget`, `aborted_cancelled`, `aborted_timeout`, `aborted_teardown`, `transport_failed_ambiguous`, `not_observed`, `unknown`) along with `originalError` and `policyReasonCode`, plus teardown-phase tracking (`cancelled`/`timeout`).
+  - **Outcome-based cross-browser comparison (`cross-browser/checks.ts`, `aggregate.ts`):** Normalizes Chromium `net::ERR_FAILED`, Firefox `NS_ERROR_FAILURE`, WebKit `Blocked by Web Inspector`, etc. via attributed outcomes rather than blanket error-string suppression or vendor blacklists. Policy-blocked `POST`/security/budget/teardown outcomes collapse into a single `scan_limitation` (`scopeKind: 'policy_or_scanner_limitation'`, `severity: 'info'`). Ambiguous allowed transport failures downgrade conservatively to `potential_issue` (`Needs Verification`). Absent engine requests record `not_observed` (never assumed HTTP `200`). Shared multi-engine defects (`shared_across_engines`, `isDuplicateOfCore`) are separated from `browser_specific` compatibility findings in `summary.browserSpecificIssueGroups` and `summary.sharedIssueGroups`.
+  - **Accessibility partial-coverage wording clarification (`accessibility/aggregate.ts`, `scan-planner.ts`, `crawler.ts`):** Clarifies runs where all selected pages completed `axe-core` but cross-origin/inaccessible iframes were skipped (e.g., `"7/7 pages analyzed (2 cross-origin/inaccessible frame(s) skipped)"` instead of `"Partial (7/7 selected completed; 0 unattempted)"`).
+  - **Dashboard & regression fixtures (`CrossBrowserResultsView.tsx`, `fixtures/demo-site/src/cross-browser.ts`):** Added `Scan Limitations` filter option, `Shared Defect` / `Browser-Specific` badges, `Classification reason` box, and `Per-Engine Request Outcome Attribution` table (`Not observed (not assumed 200)`). Added `/xb/policy-blocked`, `/xb/ambiguous-transport`, and `/xb/conditional-asset` controlled fixtures plus a resource-limited `/heavy/` (`maxRequests: 650`) cross-browser regression.
+  - **Validation:** `108/108` Vitest tests (`15/15` files), `1/1` E2E, `14/14` Phase 2D benchmark, `19/19` Phase 3A `benchmark:a11y`, `21/21` Phase 3B.1 `benchmark:responsive`, `11/11` Phase 3B.1.1 `benchmark:resources`, `22/22` Phase 3B.2/3B.2.1 `benchmark:cross-browser`. Historical `data/runs/` (`96` JSON files) untouched. Zero new npm dependencies (`$0.00` spent).
 
 ## Known Limitations
 
@@ -31,5 +29,5 @@
 
 ## Next Steps (Awaiting User Approval)
 
-1. Review `phase_3b2_walkthrough.md` and restart `npm run dev` to verify `v0.6.0-phase3b2` manually.
-2. Approve local commit / GitHub push for Phases 3B.1 (`48c538d`), 3B.1.1 (`6265e2e`), and 3B.2 before planning the next phase (SQLite persistence, saved projects, or performance audits).
+1. Review `phase_3b21_walkthrough.md` and restart `npm run dev` to verify `v0.6.1-phase3b21` manually (including an optional authorized PC Land rerun to confirm live `requestRecords` attribution).
+2. Approve local commit / GitHub push for Phases 3B.1 (`48c538d`), 3B.1.1 (`6265e2e`), 3B.2 (`1e5e796`), and 3B.2.1 before planning Phase 3C (SQLite persistence, saved projects, or performance audits).

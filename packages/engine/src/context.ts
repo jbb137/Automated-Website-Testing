@@ -3,6 +3,7 @@ import {
   redactSensitiveUrl,
   sanitizeEvidenceRecord,
   sanitizeEvidenceText,
+  type CrossBrowserRequestRecord,
   type Finding,
   type FindingCategory,
   type FindingClassification,
@@ -11,6 +12,7 @@ import {
   type FindingSeverity,
   type FrameContext,
   type RedirectHop,
+  type RequestOutcomeKind,
   type ScanLimitation,
 } from '@sitelens/shared';
 import type { PolicyBlockRecord } from './correlation.js';
@@ -42,6 +44,23 @@ export interface PendingFindingInput {
   timestamp?: string;
 }
 
+export interface BlockedRequestAttribution {
+  reasonCode: string;
+  outcome: RequestOutcomeKind;
+  method: string;
+  resourceType: string;
+  url: string;
+  timestampMs: number;
+}
+
+export function mapPolicyReasonToRequestOutcome(reasonCode: string): RequestOutcomeKind {
+  if (reasonCode === 'METHOD_DISALLOWED') return 'blocked_method_policy';
+  if (reasonCode === 'REQUEST_LIMIT_EXCEEDED' || reasonCode === 'TRANSFER_LIMIT_EXCEEDED') {
+    return 'blocked_budget';
+  }
+  return 'blocked_security_policy';
+}
+
 export interface RunContext {
   readonly runId: string;
   readonly requestedUrl: string;
@@ -54,7 +73,16 @@ export interface RunContext {
   readonly budgetTracker: BudgetExhaustionTracker;
   readonly transportFailureUrls: Set<string>;
   readonly proxyLimitToken: string | null;
+  readonly requestRecords: CrossBrowserRequestRecord[];
   isInternalProxyLimitHeader(headerValue: string | undefined): boolean;
+  recordBlockedRequest(requestObj: object, info: BlockedRequestAttribution): void;
+  getBlockedRequest(
+    requestObj: object,
+    fallback?: { url: string; method?: string; resourceType?: string },
+  ): BlockedRequestAttribution | null;
+  recordRequestOutcome(requestObj: object | null, record: CrossBrowserRequestRecord): void;
+  setTeardownPhase(phase: 'cancelled' | 'timeout' | 'teardown' | null): void;
+  getTeardownPhase(): 'cancelled' | 'timeout' | 'teardown' | null;
   addFinding(input: PendingFindingInput): Finding;
   addPolicyBlockEvent(event: PolicyBlockEvent): void;
   addTransportFailureEvent(event: TransportFailureEvent): void;
@@ -92,6 +120,11 @@ export function createRunContext(
   const redirectHandoffCounts = new Map<string, number>();
   const policyBlockKeys = new Set<string>();
   const transportFailureKeys = new Set<string>();
+  const blockedRequestsByRef = new WeakMap<object, BlockedRequestAttribution>();
+  const blockedRequestsRecent: BlockedRequestAttribution[] = [];
+  const requestRecords: CrossBrowserRequestRecord[] = [];
+  const requestRecordIndexByRef = new WeakMap<object, number>();
+  let teardownPhase: 'cancelled' | 'timeout' | 'teardown' | null = null;
   const budgetFindingByKind = new Map<string, Finding>();
   const budgetTracker = options.budgetTracker ?? new BudgetExhaustionTracker();
   const redirectChain: RedirectHop[] = [];
@@ -110,12 +143,96 @@ export function createRunContext(
     policyBlockedUrls,
     transportFailureUrls,
     proxyLimitToken: options.proxyLimitToken ?? null,
+    requestRecords,
     redirectChain,
     budgetTracker,
     isInternalProxyLimitHeader(headerValue: string | undefined): boolean {
       const token = options.proxyLimitToken;
       if (!token || !headerValue) return false;
       return headerValue === `${token}:request` || headerValue === `${token}:byte`;
+    },
+    recordBlockedRequest(requestObj: object, info: BlockedRequestAttribution): void {
+      const sanitized: BlockedRequestAttribution = {
+        ...info,
+        url: redactSensitiveUrl(info.url),
+      };
+      blockedRequestsByRef.set(requestObj, sanitized);
+      blockedRequestsRecent.push(sanitized);
+      if (blockedRequestsRecent.length > 200) {
+        blockedRequestsRecent.shift();
+      }
+      // Also record immediately in requestRecords so policy blocks appear even if requestfailed doesn't fire.
+      this.recordRequestOutcome(requestObj, {
+        url: sanitized.url,
+        method: sanitized.method,
+        resourceType: sanitized.resourceType,
+        isMainFrame: false,
+        outcome: sanitized.outcome,
+        httpStatus: null,
+        policyReasonCode: sanitized.reasonCode,
+        originalError: null,
+      });
+    },
+    getBlockedRequest(
+      requestObj: object,
+      fallback?: { url: string; method?: string; resourceType?: string },
+    ): BlockedRequestAttribution | null {
+      const exact = blockedRequestsByRef.get(requestObj);
+      if (exact) return exact;
+      if (!fallback) return null;
+      const redactedUrl = redactSensitiveUrl(fallback.url);
+      const upperMethod = fallback.method?.toUpperCase();
+      const now = Date.now();
+      for (let i = blockedRequestsRecent.length - 1; i >= 0; i -= 1) {
+        const entry = blockedRequestsRecent[i]!;
+        if (now - entry.timestampMs > 5_000) break;
+        if (
+          entry.url === redactedUrl &&
+          (!upperMethod || entry.method.toUpperCase() === upperMethod) &&
+          (!fallback.resourceType || entry.resourceType === fallback.resourceType)
+        ) {
+          return entry;
+        }
+      }
+      return null;
+    },
+    recordRequestOutcome(requestObj: object | null, record: CrossBrowserRequestRecord): void {
+      const sanitized: CrossBrowserRequestRecord = {
+        ...record,
+        url: redactSensitiveUrl(record.url),
+        method: record.method.toUpperCase(),
+        originalError: record.originalError ? sanitizeEvidenceText(record.originalError) : null,
+      };
+      if (requestObj) {
+        const existingIdx = requestRecordIndexByRef.get(requestObj);
+        if (existingIdx !== undefined && requestRecords[existingIdx]) {
+          const prev = requestRecords[existingIdx]!;
+          const prevIsBlocked = prev.outcome.startsWith('blocked_');
+          if (prevIsBlocked && !sanitized.outcome.startsWith('blocked_')) {
+            // Preserve the original browser error string without overriding the policy outcome!
+            requestRecords[existingIdx] = {
+              ...prev,
+              originalError: sanitized.originalError ?? prev.originalError,
+            };
+            return;
+          }
+          requestRecords[existingIdx] = sanitized;
+          return;
+        }
+      }
+      if (requestRecords.length >= 400) {
+        return;
+      }
+      const idx = requestRecords.push(sanitized) - 1;
+      if (requestObj) {
+        requestRecordIndexByRef.set(requestObj, idx);
+      }
+    },
+    setTeardownPhase(phase: 'cancelled' | 'timeout' | 'teardown' | null): void {
+      teardownPhase = phase;
+    },
+    getTeardownPhase(): 'cancelled' | 'timeout' | 'teardown' | null {
+      return teardownPhase;
     },
     get limitations(): ScanLimitation[] {
       return getLimitations();

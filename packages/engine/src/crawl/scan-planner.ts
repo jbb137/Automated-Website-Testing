@@ -271,6 +271,7 @@ export function buildModuleCoverageSummary(input: {
   unattempted: number;
   intentionallyExcluded: number;
   isPartialFromBudget?: boolean;
+  customPartialLabel?: string;
 }): ModuleCoverageSummary {
   if (!input.enabled) {
     return {
@@ -298,7 +299,9 @@ export function buildModuleCoverageSummary(input: {
 
   let statusLabel: string;
   if (input.unattempted > 0 || input.isPartialFromBudget) {
-    statusLabel = `Partial (${input.analyzed}/${input.selected} selected completed; ${input.unattempted} unattempted)`;
+    statusLabel =
+      input.customPartialLabel ??
+      `Partial (${input.analyzed}/${input.selected} selected completed; ${input.unattempted} unattempted)`;
   } else if (isSampled) {
     statusLabel = `${input.analyzed} of ${input.selected} selected completed (${input.intentionallyExcluded} excluded by scope)`;
   } else if (input.selected === 0) {

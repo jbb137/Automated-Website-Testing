@@ -1,9 +1,15 @@
 import type { Page, Request, Response } from 'playwright';
-import { redactSensitiveUrl } from '@sitelens/shared';
+import { redactSensitiveUrl, type RequestOutcomeKind } from '@sitelens/shared';
 import type { RunContext } from '../context.js';
 import { deriveSourceContext } from '../diagnostics/rules.js';
 import { severityForNetworkFailure, severityForSubresourceStatus } from '../severity.js';
 import type { CheckModule } from './index.js';
+
+function isAmbiguousTransportError(errorText: string): boolean {
+  return /^(?:net::ERR_FAILED|net::ERR_ABORTED|NS_ERROR_FAILURE|NS_BINDING_ABORTED|Blocked by Web Inspector|Load request cancelled|Load failed)$/i.test(
+    errorText.trim(),
+  );
+}
 
 function classifyTransportFailureKind(errorText: string): string {
   const upper = errorText.toUpperCase();
@@ -23,7 +29,25 @@ export function createNetworkFailuresModule(): CheckModule {
       const httpErrorUrls = new Set<string>();
       page.on('response', (response: Response) => {
         const status = response.status();
+        const request = response.request();
+        const resourceType = request.resourceType();
+        const isMainFrame = request.frame() === page.mainFrame();
+        const rawUrl = response.url();
+        const url = redactSensitiveUrl(rawUrl);
+
         if (status < 400) {
+          if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+            context.recordRequestOutcome(request, {
+              url,
+              method: request.method(),
+              resourceType,
+              isMainFrame,
+              outcome: 'completed',
+              httpStatus: status,
+              policyReasonCode: null,
+              originalError: null,
+            });
+          }
           return;
         }
 
@@ -37,12 +61,24 @@ export function createNetworkFailuresModule(): CheckModule {
           return;
         }
 
-        const request = response.request();
-        const resourceType = request.resourceType();
-        const url = redactSensitiveUrl(response.url());
+        if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+          const isProxyLimit429 =
+            status === 429 &&
+            context.isInternalProxyLimitHeader(response.headers()['x-sitelens-proxy-limit']);
+          context.recordRequestOutcome(request, {
+            url,
+            method: request.method(),
+            resourceType,
+            isMainFrame,
+            outcome: isProxyLimit429 ? 'blocked_budget' : 'http_error',
+            httpStatus: status,
+            policyReasonCode: isProxyLimit429 ? 'REQUEST_LIMIT_EXCEEDED' : null,
+            originalError: null,
+          });
+        }
+
         httpErrorUrls.add(url);
         const pageUrl = page.url() || context.requestedUrl;
-        const isMainFrame = request.frame() === page.mainFrame();
         const source = deriveSourceContext({
           explicitSourceUrl: response.url(),
           frameUrl: request.frame()?.url(),
@@ -137,13 +173,17 @@ export function createNetworkFailuresModule(): CheckModule {
 
       page.on('requestfailed', (request: Request) => {
         const resourceType = request.resourceType();
-        const url = redactSensitiveUrl(request.url());
+        const rawUrl = request.url();
+        const url = redactSensitiveUrl(rawUrl);
         const errorText = request.failure()?.errorText ?? 'Unknown transport failure';
-        const errorKind = classifyTransportFailureKind(errorText);
+        const isMainFrame = request.frame() === page.mainFrame();
 
         // Suppress only the intentional abort issued when browser-guard hands off a validated 3xx redirect
         // to a fresh page.goto() so window.location and relative URLs resolve at the true destination.
-        if (errorKind === 'aborted' && context.consumeRedirectHandoffUrl(request.url())) {
+        if (
+          /ERR_ABORTED|NS_BINDING_ABORTED|Load request cancelled/i.test(errorText) &&
+          context.consumeRedirectHandoffUrl(rawUrl)
+        ) {
           return;
         }
 
@@ -153,19 +193,66 @@ export function createNetworkFailuresModule(): CheckModule {
           return;
         }
 
+        // Engine-independent attribution using exact Playwright Request reference recorded by
+        // browser-guard.ts (never guessing solely from Chromium/Firefox/WebKit error strings).
+        const blockedAttr = context.getBlockedRequest(request, {
+          url: rawUrl,
+          method: request.method(),
+          resourceType,
+        });
+        const teardownPhase = context.getTeardownPhase();
+        let requestOutcome: RequestOutcomeKind;
+        let errorKind = classifyTransportFailureKind(errorText);
+        let policyReasonCode: string | null = null;
+
+        if (blockedAttr) {
+          requestOutcome = blockedAttr.outcome;
+          policyReasonCode = blockedAttr.reasonCode;
+          errorKind = 'policy_blocked';
+        } else if (teardownPhase === 'cancelled') {
+          requestOutcome = 'aborted_cancelled';
+          errorKind = 'aborted';
+        } else if (teardownPhase === 'timeout') {
+          requestOutcome = 'aborted_timeout';
+          errorKind = 'timeout';
+        } else if (teardownPhase === 'teardown') {
+          requestOutcome = 'aborted_teardown';
+          errorKind = 'aborted';
+        } else if (errorKind === 'policy_blocked') {
+          requestOutcome = 'blocked_environment';
+        } else if (errorKind === 'aborted') {
+          requestOutcome = 'unknown';
+        } else {
+          requestOutcome = 'transport_failure';
+        }
+
+        if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+          context.recordRequestOutcome(request, {
+            url,
+            method: request.method(),
+            resourceType,
+            isMainFrame,
+            outcome: requestOutcome,
+            httpStatus: null,
+            policyReasonCode,
+            originalError: errorText,
+          });
+        }
+
         context.markNetworkErrorUrl(url);
         const rawPageUrl = page.url();
         const pageUrl =
           !rawPageUrl || rawPageUrl === 'about:blank' ? context.requestedUrl : rawPageUrl;
         const source = deriveSourceContext({
-          explicitSourceUrl: request.url(),
+          explicitSourceUrl: rawUrl,
           frameUrl: request.frame()?.url(),
-          isMainFrame: request.frame() === page.mainFrame(),
+          isMainFrame,
           pageUrl,
         });
 
-        // Pass policy_blocked and aborted events into context so correlation.ts can group them
-        // with their root policy event (or keep standalone aborts as potential_issue).
+        const ambiguousAllowedTransport =
+          !blockedAttr && !teardownPhase && isAmbiguousTransportError(errorText);
+
         context.addFinding({
           module: 'network-failures',
           category: 'network_failure',
@@ -184,6 +271,10 @@ export function createNetworkFailuresModule(): CheckModule {
             method: request.method(),
             resourceType,
             errorText,
+            originalError: errorText,
+            requestOutcome,
+            ...(policyReasonCode ? { policyReasonCode } : {}),
+            ...(ambiguousAllowedTransport ? { ambiguousTransport: true } : {}),
           },
         });
       });

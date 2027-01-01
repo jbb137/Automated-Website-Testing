@@ -74,7 +74,7 @@ import {
   runSecondaryViewportInspection,
   type ResponsiveScreenshotBudget,
 } from './responsive/runner.js';
-import { createRunContext } from './context.js';
+import { createRunContext, mapPolicyReasonToRequestOutcome } from './context.js';
 import { correlateAndClassifyRun } from './correlation.js';
 import type { BudgetExhaustionTracker } from './diagnostics/budget-summary.js';
 import { collectSoft404Signals, evaluateSoft404Candidate } from './diagnostics/soft-404.js';
@@ -349,6 +349,15 @@ export async function inspectPageInBrowser(
         scopePredicate: input.scopePredicate,
         lookupFn: input.lookupFn,
         allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
+        onBlockedRequest: (info) =>
+          context.recordBlockedRequest(info.request, {
+            reasonCode: info.reasonCode,
+            outcome: mapPolicyReasonToRequestOutcome(info.reasonCode),
+            method: info.method,
+            resourceType: info.resourceType,
+            url: info.url,
+            timestampMs: Date.now(),
+          }),
         onPolicyBlock: (event) => context.addPolicyBlockEvent(event),
         onTransportFailure: (event) => context.addTransportFailureEvent(event),
         onRedirectHop: (hop) => context.addRedirectHop(hop),
@@ -536,6 +545,7 @@ export async function inspectPageInBrowser(
       resources.crossBrowserPrimaryBaseline = await collectCrossBrowserBaselineSnapshot(
         resources.page,
         resources.responsivePrimaryBundle?.observations,
+        context.requestRecords,
       );
     }
   };
@@ -549,6 +559,7 @@ export async function inspectPageInBrowser(
 
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       timeoutHandle = setTimeout(() => {
+        context.setTeardownPhase('timeout');
         reject(new RunTimeoutError(effectiveTimeoutMs));
       }, effectiveTimeoutMs);
     });
@@ -558,10 +569,14 @@ export async function inspectPageInBrowser(
       const signal = input.abortSignal;
       const abortPromise = new Promise<never>((_resolve, reject) => {
         if (signal.aborted) {
+          context.setTeardownPhase('cancelled');
           reject(new RunCancelledError());
           return;
         }
-        abortListener = () => reject(new RunCancelledError());
+        abortListener = () => {
+          context.setTeardownPhase('cancelled');
+          reject(new RunCancelledError());
+        };
         signal.addEventListener('abort', abortListener, { once: true });
       });
       racePromises.push(abortPromise);

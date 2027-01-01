@@ -219,14 +219,17 @@ export function CrossBrowserResultsView({ run, isRunning }: CrossBrowserResultsV
             {summary.enginesSelected.length}
           </div>
           <div className="mt-1 space-y-0.5 text-[11px] text-slate-600">
-            {summary.enginesSelected.map((eng) => (
-              <div key={eng} className="truncate">
-                {engineLabel(eng)}{' '}
-                <span className="font-mono text-slate-700">
-                  {summary.engineVersions[eng] ?? 'unavailable'}
-                </span>
-              </div>
-            ))}
+            {summary.enginesSelected.map((eng) => {
+              const avail = summary.engineAvailability.find((a) => a.engine === eng);
+              const ver = summary.engineVersions[eng];
+              const fallback = avail?.status === 'available' ? 'not run' : 'unavailable';
+              return (
+                <div key={eng} className="truncate">
+                  {engineLabel(eng)}{' '}
+                  <span className="font-mono text-slate-700">{ver ?? fallback}</span>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -257,13 +260,14 @@ export function CrossBrowserResultsView({ run, isRunning }: CrossBrowserResultsV
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-600">Compatibility Issue Groups</div>
+          <div className="text-xs font-medium text-slate-600">Browser Compatibility Groups</div>
           <div className="mt-1.5 font-mono text-xl font-bold text-slate-900">
-            {summary.uniqueDetectedIssueGroups}
+            {summary.browserSpecificIssueGroups ?? summary.uniqueDetectedIssueGroups}
           </div>
           <div className="mt-1 text-[11px] text-slate-600">
-            {summary.uniqueNeedsVerificationGroups} verify · {summary.uniqueInformationalGroups}{' '}
-            info
+            {(summary.sharedIssueGroups ?? 0) > 0 ? `${summary.sharedIssueGroups} shared · ` : ''}
+            {summary.uniqueNeedsVerificationGroups} verify · {summary.uniqueLimitationGroups} limit
+            {summary.uniqueLimitationGroups === 1 ? '' : 's'}
           </div>
         </div>
 
@@ -369,6 +373,7 @@ export function CrossBrowserResultsView({ run, isRunning }: CrossBrowserResultsV
                   <option value="all">All classifications</option>
                   <option value="detected_issue">Detected Issues</option>
                   <option value="potential_issue">Needs Verification</option>
+                  <option value="scan_limitation">Scan Limitations</option>
                   <option value="informational">Informational</option>
                 </select>
                 <select
@@ -447,6 +452,17 @@ export function CrossBrowserResultsView({ run, isRunning }: CrossBrowserResultsV
                               <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-slate-700">
                                 {g.severity}
                               </span>
+                              {g.scopeKind === 'shared_across_engines' && (
+                                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800 ring-1 ring-indigo-200">
+                                  Shared Defect
+                                </span>
+                              )}
+                              {g.scopeKind === 'browser_specific' &&
+                                g.classification === 'detected_issue' && (
+                                  <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-800 ring-1 ring-rose-200">
+                                    Browser-Specific
+                                  </span>
+                                )}
                               {g.affectedEngines.map((eng) => (
                                 <span
                                   key={eng}
@@ -481,6 +497,66 @@ export function CrossBrowserResultsView({ run, isRunning }: CrossBrowserResultsV
                                 <p className="mt-0.5">{g.suggestedInvestigation}</p>
                               </div>
                             </div>
+                            {g.classificationReason && (
+                              <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-800">
+                                <span className="font-semibold">Classification reason:</span>{' '}
+                                {g.classificationReason}
+                              </div>
+                            )}
+                            {g.comparisonOutcomes && g.comparisonOutcomes.length > 0 && (
+                              <div>
+                                <div className="mb-1 text-[10px] font-semibold tracking-wide text-slate-600 uppercase">
+                                  Per-Engine Request Outcome Attribution
+                                </div>
+                                <div
+                                  tabIndex={0}
+                                  className="overflow-x-auto rounded border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                                >
+                                  <table className="min-w-full divide-y divide-slate-200 text-left text-[11px]">
+                                    <thead className="bg-slate-50 font-semibold text-slate-600">
+                                      <tr>
+                                        <th className="px-2.5 py-1.5">Engine</th>
+                                        <th className="px-2.5 py-1.5">Attributed Outcome</th>
+                                        <th className="px-2.5 py-1.5">Method / Type</th>
+                                        <th className="px-2.5 py-1.5">HTTP</th>
+                                        <th className="px-2.5 py-1.5">Policy / Browser Error</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                      {g.comparisonOutcomes.map((co) => (
+                                        <tr key={co.engine}>
+                                          <td className="px-2.5 py-1.5 font-semibold text-slate-900">
+                                            {engineLabel(co.engine)}
+                                          </td>
+                                          <td className="px-2.5 py-1.5 font-mono text-[10px] text-slate-800">
+                                            {co.outcome === 'not_observed'
+                                              ? 'Not observed (not assumed 200)'
+                                              : g.checkId === 'js_exception' &&
+                                                  co.outcome === 'unknown'
+                                                ? 'exception thrown'
+                                                : co.outcome.replace(/_/g, ' ')}
+                                          </td>
+                                          <td className="px-2.5 py-1.5 font-mono text-[10px] text-slate-700">
+                                            {co.method ?? '—'} / {co.resourceType ?? '—'}
+                                          </td>
+                                          <td className="px-2.5 py-1.5 font-mono text-[10px] text-slate-800">
+                                            {co.httpStatus ?? '—'}
+                                          </td>
+                                          <td className="px-2.5 py-1.5 text-[10px] text-slate-700">
+                                            {co.policyReasonCode ? (
+                                              <span className="mr-1 rounded bg-sky-50 px-1 py-0.5 font-mono text-sky-900 ring-1 ring-sky-200">
+                                                {co.policyReasonCode}
+                                              </span>
+                                            ) : null}
+                                            {co.originalError ?? '—'}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            )}
                             <div className="flex flex-wrap gap-3 text-[11px] text-slate-600">
                               <span>
                                 Baselines completed:{' '}

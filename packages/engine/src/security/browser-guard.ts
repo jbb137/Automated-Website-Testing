@@ -1,4 +1,4 @@
-import type { BrowserContext, Page, Route } from 'playwright';
+import type { BrowserContext, Page, Request, Route } from 'playwright';
 import {
   DEFAULT_EXTERNAL_ALLOWED_METHODS,
   DEFAULT_EXTERNAL_ALLOWED_PORTS,
@@ -100,6 +100,14 @@ export interface BrowserGuardOptions {
   lookupFn?: DnsLookupFn;
   allowPrivateNetworkForTest?: boolean;
   onPolicyBlock: (event: PolicyBlockEvent) => void;
+  onBlockedRequest?: (info: {
+    request: Request;
+    reasonCode: string;
+    method: string;
+    resourceType: string;
+    isTopLevel: boolean;
+    url: string;
+  }) => void;
   onTransportFailure?: (event: TransportFailureEvent) => void;
   onRedirectHop: (hop: RedirectHop) => void;
   onRedirectHandoff?: (abortedUrl: string) => void;
@@ -224,6 +232,14 @@ export async function attachBrowserSecurityGuards(
     }
     options.budget?.recordBrowserBlocked();
     options.accountingHooks?.onBlocked?.();
+    options.onBlockedRequest?.({
+      request: route.request(),
+      reasonCode,
+      method: method ?? route.request().method(),
+      resourceType: resourceType ?? route.request().resourceType(),
+      isTopLevel,
+      url: redactSensitiveUrl(affectedUrl),
+    });
     options.onPolicyBlock({
       reasonCode,
       message,

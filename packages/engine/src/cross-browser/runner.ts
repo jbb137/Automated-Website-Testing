@@ -15,9 +15,10 @@ import {
   type CrossBrowserCellOutcome,
   type CrossBrowserEngineMetrics,
   type CrossBrowserPageEngineCell,
+  type CrossBrowserRequestRecord,
   type ScanLimitsSnapshot,
 } from '@sitelens/shared';
-import { createRunContext } from '../context.js';
+import { createRunContext, mapPolicyReasonToRequestOutcome } from '../context.js';
 import { correlateAndClassifyRun } from '../correlation.js';
 import { createDefaultCheckModules } from '../modules/index.js';
 import { runPageLoadCheck } from '../modules/page-load.js';
@@ -39,6 +40,7 @@ export interface CrossBrowserBaselineSnapshot {
   documentWidth: number | null;
   documentHeight: number | null;
   responsiveObservations: RawResponsiveObservation[];
+  requestRecords: CrossBrowserRequestRecord[];
 }
 
 export function isExactDesktopBaselineMatch(viewport: { width: number; height: number }): boolean {
@@ -67,6 +69,7 @@ async function readDocumentDimensions(
 export async function collectCrossBrowserBaselineSnapshot(
   page: Page,
   existingResponsiveObs?: readonly RawResponsiveObservation[],
+  requestRecords: readonly CrossBrowserRequestRecord[] = [],
 ): Promise<CrossBrowserBaselineSnapshot> {
   const dims = await readDocumentDimensions(page);
   let responsiveObservations: RawResponsiveObservation[];
@@ -84,6 +87,7 @@ export async function collectCrossBrowserBaselineSnapshot(
     documentWidth: dims.documentWidth,
     documentHeight: dims.documentHeight,
     responsiveObservations,
+    requestRecords: [...requestRecords],
   };
 }
 
@@ -194,6 +198,7 @@ export function buildReusedChromiumCell(input: {
     screenshotSizeBytes: primaryResult.screenshot?.buffer.byteLength ?? null,
     capturedAt: primaryResult.screenshot?.capturedAt ?? null,
     observations: obs,
+    requestRecords: baseline?.requestRecords ?? [],
     limitations: primaryResult.limitations.map((l) => l.message),
     errorMessage: primaryResult.engineError?.message ?? null,
   };
@@ -276,6 +281,7 @@ export async function runCrossBrowserEnginePage(
 
   let browserContext: BrowserContext | null = null;
   let page: Page | null = null;
+  let activeContext: ReturnType<typeof createRunContext> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let abortListener: (() => void) | null = null;
 
@@ -292,6 +298,7 @@ export async function runCrossBrowserEnginePage(
           0,
       }),
     });
+    activeContext = context;
 
     browserContext = await input.browser.newContext({
       viewport: {
@@ -327,6 +334,15 @@ export async function runCrossBrowserEnginePage(
         scopePredicate: input.scopePredicate,
         lookupFn: input.lookupFn,
         allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
+        onBlockedRequest: (info) =>
+          context.recordBlockedRequest(info.request, {
+            reasonCode: info.reasonCode,
+            outcome: mapPolicyReasonToRequestOutcome(info.reasonCode),
+            method: info.method,
+            resourceType: info.resourceType,
+            url: info.url,
+            timestampMs: Date.now(),
+          }),
         onPolicyBlock: (event) => context.addPolicyBlockEvent(event),
         onTransportFailure: (event) => context.addTransportFailureEvent(event),
         onRedirectHop: (hop) => context.addRedirectHop(hop),
@@ -528,6 +544,7 @@ export async function runCrossBrowserEnginePage(
         screenshotSizeBytes: captured?.buffer.byteLength ?? null,
         capturedAt: captured?.capturedAt ?? null,
         observations: obs,
+        requestRecords: [...context.requestRecords],
         limitations: [...context.limitations.map((l) => l.message), ...extraLimitations],
         errorMessage: null,
       },
@@ -541,22 +558,28 @@ export async function runCrossBrowserEnginePage(
     const races: Promise<RunCrossBrowserEnginePageOutput>[] = [
       runWork(),
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () =>
-            reject(
-              new Error(`Cross-browser ${input.engine} inspection timed out after ${timeoutMs}ms.`),
-            ),
-          timeoutMs,
-        );
+        timer = setTimeout(() => {
+          activeContext?.setTeardownPhase('timeout');
+          reject(
+            new Error(`Cross-browser ${input.engine} inspection timed out after ${timeoutMs}ms.`),
+          );
+        }, timeoutMs);
       }),
     ];
     if (input.abortSignal) {
       const sig = input.abortSignal;
       races.push(
         new Promise<never>((_resolve, reject) => {
-          abortListener = () => reject(new Error('Cross-browser inspection cancelled.'));
-          if (sig.aborted) reject(new Error('Cross-browser inspection cancelled.'));
-          else sig.addEventListener('abort', abortListener, { once: true });
+          abortListener = () => {
+            activeContext?.setTeardownPhase('cancelled');
+            reject(new Error('Cross-browser inspection cancelled.'));
+          };
+          if (sig.aborted) {
+            activeContext?.setTeardownPhase('cancelled');
+            reject(new Error('Cross-browser inspection cancelled.'));
+          } else {
+            sig.addEventListener('abort', abortListener, { once: true });
+          }
         }),
       );
     }
@@ -598,6 +621,7 @@ export async function runCrossBrowserEnginePage(
         screenshotSizeBytes: null,
         capturedAt: null,
         observations: [],
+        requestRecords: [],
         limitations: [msg.slice(0, 400)],
         errorMessage: msg.slice(0, 400),
       },
@@ -657,6 +681,7 @@ export function makeUnavailableXbCell(
     screenshotSizeBytes: null,
     capturedAt: null,
     observations: [],
+    requestRecords: [],
     limitations: [msg],
     errorMessage: msg,
   };
@@ -702,6 +727,7 @@ export function makeUnattemptedXbCell(
     screenshotSizeBytes: null,
     capturedAt: null,
     observations: [],
+    requestRecords: [],
     limitations: [reason],
     errorMessage: null,
   };

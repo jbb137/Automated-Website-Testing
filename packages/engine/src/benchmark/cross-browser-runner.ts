@@ -487,6 +487,7 @@ export async function runCrossBrowserBenchmark(): Promise<CrossBrowserBenchmarkR
                 rawSnippet: '',
               },
             ],
+            requestRecords: [],
             limitations: [],
             errorMessage: null,
           },
@@ -563,6 +564,163 @@ export async function runCrossBrowserBenchmark(): Promise<CrossBrowserBenchmarkR
       });
       return { passed: res.executionStatus === 'cancelled', summary: res.executionStatus };
     });
+
+    // Phase 3B.2.1 diagnostic accuracy regression cases
+    await record(
+      'XB-ACC-POLICY-POST',
+      'comparison',
+      'Policy-blocked POST across 3 engines emits 1 scan_limitation and 0 compatibility defects',
+      async () => {
+        const res = await crawlWebsite({
+          startUrl: `${demoSite.origin}/xb/policy-blocked`,
+          urlPolicy: 'allow_demo_origin',
+          isDemoFixture: true,
+          respectRobotsTxt: false,
+          config: {
+            preset: 'quick',
+            maxPages: 1,
+            maxDepth: 1,
+            checkBrokenLinks: false,
+            captureScreenshots: true,
+            excludedPaths: [],
+          },
+          crossBrowser: { enabled: true, engines: [...ALL_ENGINES], captureScreenshots: true },
+        });
+        const grp = res.crossBrowserPayload?.groups.find(
+          (g) => g.classification === 'scan_limitation' && g.affectedEngines.length === 3,
+        );
+        return {
+          passed:
+            res.crossBrowserSummary?.uniqueDetectedIssueGroups === 0 &&
+            (res.crossBrowserSummary?.uniqueLimitationGroups ?? 0) >= 1 &&
+            Boolean(grp),
+          summary: `detected=${res.crossBrowserSummary?.uniqueDetectedIssueGroups}, limits=${res.crossBrowserSummary?.uniqueLimitationGroups}, engines=${grp?.affectedEngines.length ?? 0}`,
+        };
+      },
+    );
+
+    await record(
+      'XB-ACC-AMBIG-TRANSPORT',
+      'comparison',
+      'Ambiguous allowed TCP reset classified as Needs Verification without fake 200',
+      async () => {
+        const res = await runWebsiteScan({
+          targetUrl: `${demoSite.origin}/xb/ambiguous-transport`,
+          urlPolicy: 'allow_demo_origin',
+          crossBrowser: { enabled: true, engines: [...ALL_ENGINES], captureScreenshots: true },
+        });
+        const grp = res.crossBrowserPayload?.groups.find((g) => g.checkId === 'resource_failure');
+        const ffOutcome = grp?.comparisonOutcomes.find((o) => o.engine === 'firefox')?.outcome;
+        return {
+          passed:
+            grp?.classification === 'potential_issue' &&
+            res.crossBrowserSummary?.uniqueDetectedIssueGroups === 0 &&
+            ffOutcome === 'not_observed',
+          summary: `cls=${grp?.classification}, detected=${res.crossBrowserSummary?.uniqueDetectedIssueGroups}, ff=${ffOutcome}`,
+        };
+      },
+    );
+
+    await record(
+      'XB-ACC-COND-404',
+      'comparison',
+      'Conditional WebKit-only HTTP 404 detected while Chromium/Firefox stay not_observed',
+      async () => {
+        const res = await runWebsiteScan({
+          targetUrl: `${demoSite.origin}/xb/conditional-asset`,
+          urlPolicy: 'allow_demo_origin',
+          crossBrowser: { enabled: true, engines: [...ALL_ENGINES], captureScreenshots: true },
+        });
+        const grp = res.crossBrowserPayload?.groups.find((g) => g.checkId === 'resource_failure');
+        const ch = grp?.comparisonOutcomes.find((o) => o.engine === 'chromium')?.outcome;
+        const ff = grp?.comparisonOutcomes.find((o) => o.engine === 'firefox')?.outcome;
+        return {
+          passed:
+            grp?.classification === 'detected_issue' &&
+            grp.affectedEngines.join(',') === 'webkit' &&
+            ch === 'not_observed' &&
+            ff === 'not_observed',
+          summary: `cls=${grp?.classification}, wk=[${grp?.affectedEngines.join(',')}], ch=${ch}, ff=${ff}`,
+        };
+      },
+    );
+
+    await record(
+      'XB-ACC-SHARED-SPLIT',
+      'comparison',
+      'Shared defect in Fixture E separated from browser-specific compatibility count',
+      async () => {
+        const res = await runWebsiteScan({
+          targetUrl: `${demoSite.origin}/xb/mixed`,
+          urlPolicy: 'allow_demo_origin',
+          crossBrowser: { enabled: true, engines: [...ALL_ENGINES], captureScreenshots: false },
+        });
+        const shared = res.crossBrowserPayload?.groups.find(
+          (g) => g.checkId === 'resource_failure' && g.scopeKind === 'shared_across_engines',
+        );
+        return {
+          passed:
+            res.crossBrowserSummary?.browserSpecificIssueGroups === 1 &&
+            (res.crossBrowserSummary?.sharedIssueGroups ?? 0) >= 1 &&
+            shared?.isDuplicateOfCore === true,
+          summary: `compat=${res.crossBrowserSummary?.browserSpecificIssueGroups}, shared=${res.crossBrowserSummary?.sharedIssueGroups}, dupCore=${shared?.isDuplicateOfCore}`,
+        };
+      },
+    );
+
+    await record(
+      'XB-RES-HEAVY-LIMITED',
+      'resilience',
+      'Resource-limited /heavy/ 8p XB stays partial with unattempted combos and 0 fake defects',
+      async () => {
+        const res = await crawlWebsite({
+          startUrl: `${demoSite.origin}/heavy/`,
+          urlPolicy: 'allow_demo_origin',
+          isDemoFixture: true,
+          respectRobotsTxt: false,
+          config: {
+            preset: 'standard',
+            maxPages: 10,
+            maxDepth: 2,
+            checkBrokenLinks: false,
+            captureScreenshots: true,
+            excludedPaths: [],
+          },
+          scanPlan: {
+            strategy: 'custom',
+            crossBrowserCoverage: { mode: 'all_eligible', maxSelectedPages: 10, selectedUrls: [] },
+            budgetOverride: { maxRequests: 650 },
+            prioritizeSecondaryBudget: true,
+          },
+          crossBrowser: { enabled: true, engines: [...ALL_ENGINES], captureScreenshots: true },
+        });
+        const xb = res.crossBrowserSummary;
+        workloads.push({
+          workload: 'Heavy 8-page (LIMITED 650 req)',
+          engines: ALL_ENGINES.join('+'),
+          durationMs: res.totalDurationMs,
+          pagesFullyAnalyzed: xb?.fullyAnalyzedPages ?? 0,
+          combosCompleted: xb?.completedCombinations ?? 0,
+          combosPlanned: xb?.plannedCombinations ?? 0,
+          reusedChromium: xb?.reusedChromiumCount ?? 0,
+          secondaryNavs: xb?.secondaryNavigationsCount ?? 0,
+          requestsUsed: res.resourceAccounting?.budgetUnitsConsumed ?? null,
+          maxRequests: res.resourceAccounting?.maxBudgetUnits ?? null,
+          screenshots: xb?.screenshotsCaptured ?? 0,
+          detectedGroups: xb?.uniqueDetectedIssueGroups ?? 0,
+          verifyGroups: xb?.uniqueNeedsVerificationGroups ?? 0,
+          infoGroups: xb?.uniqueInformationalGroups ?? 0,
+          status: xb?.status ?? 'not_run',
+        });
+        return {
+          passed:
+            res.inspectionCoverage === 'partial' &&
+            (xb?.unattemptedCombinations ?? 0) > 0 &&
+            xb?.uniqueDetectedIssueGroups === 0,
+          summary: `cov=${res.inspectionCoverage}, done=${xb?.completedCombinations}/${xb?.plannedCombinations}, unatt=${xb?.unattemptedCombinations}, req=${res.resourceAccounting?.budgetUnitsConsumed}/650, detected=${xb?.uniqueDetectedIssueGroups}`,
+        };
+      },
+    );
 
     const passedCases = cases.filter((c) => c.passed).length;
     return {

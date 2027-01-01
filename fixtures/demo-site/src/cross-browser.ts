@@ -190,6 +190,76 @@ export function createCrossBrowserFixtureHandler(): {
       return true;
     }
 
+    if (p === '/xb/assets/drop-conn.css') {
+      // Intentionally reset socket with no HTTP status to reproduce an ambiguous allowed transport failure.
+      req.socket.destroy();
+      return true;
+    }
+
+    if (p === '/xb/api/telemetry') {
+      sendAsset(res, 200, 'application/json; charset=utf-8', '{"ok":true}');
+      return true;
+    }
+
+    // Phase 3B.2.1 Regression Test 1: Equivalent policy-blocked POST across all 3 engines
+    if (p === '/xb/policy-blocked' || p === '/xb/policy-blocked/') {
+      sendHtml(
+        res,
+        200,
+        wrapPage(
+          'Cross-Browser Regression — Policy-Blocked POST',
+          `<header><strong>SiteLens Regression: Policy Block</strong></header>
+          <main>
+            <h1>Equivalent Policy-Blocked Requests</h1>
+            <p>Triggers a prohibited HTTP POST request on all engines so Chromium, Firefox, and WebKit emit different browser-native abort messages for the exact same SiteLens policy block.</p>
+          </main>
+          <script>
+            fetch('/xb/api/telemetry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function () {});
+          </script>`,
+        ),
+      );
+      return true;
+    }
+
+    // Phase 3B.2.1 Regression Test 3: Ambiguous allowed transport failure (socket reset)
+    if (p === '/xb/ambiguous-transport' || p === '/xb/ambiguous-transport/') {
+      const onlyChromiumDrop = !isFirefoxUa(req) && !isWebKitNonChromeUa(req);
+      sendHtml(
+        res,
+        200,
+        wrapPage(
+          'Cross-Browser Regression — Ambiguous Transport Failure',
+          `<header><strong>SiteLens Regression: Transport Failure</strong></header>
+          <main>
+            <h1>Ambiguous Allowed Transport Failure</h1>
+            <p>Requests a stylesheet whose TCP connection resets without an HTTP status response in Chromium only.</p>
+          </main>`,
+          onlyChromiumDrop ? `<link rel="stylesheet" href="/xb/assets/drop-conn.css" />` : '',
+        ),
+      );
+      return true;
+    }
+
+    // Phase 3B.2.1 Regression Test 4: Conditional resource requested ONLY by WebKit (returns HTTP 404)
+    if (p === '/xb/conditional-asset' || p === '/xb/conditional-asset/') {
+      sendHtml(
+        res,
+        200,
+        wrapPage(
+          'Cross-Browser Regression — Conditional WebKit Resource',
+          `<header><strong>SiteLens Regression: Conditional Resource</strong></header>
+          <main>
+            <h1>Resource Requested Only By WebKit</h1>
+            <p>Only WebKit requests <code>/xb/assets/webkit-only.css</code> (HTTP 404). Chromium and Firefox do not request it at all.</p>
+          </main>`,
+          isWebKitNonChromeUa(req)
+            ? `<link rel="stylesheet" href="/xb/assets/webkit-only.css" />`
+            : '',
+        ),
+      );
+      return true;
+    }
+
     // Fixture A: Healthy Cross-Browser Site
     if (p === '/xb' || p === '/xb/' || p === '/xb/healthy' || p === '/xb/healthy/') {
       sendHtml(

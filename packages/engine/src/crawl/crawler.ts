@@ -2088,6 +2088,22 @@ export async function crawlWebsite(input: CrawlWebsiteInput): Promise<CrawlWebsi
         unattempted: 0,
         intentionallyExcluded: a11yIntentionallyExcludedCount,
         isPartialFromBudget: accessibilitySummary?.status === 'partial',
+        customPartialLabel: (() => {
+          if (!accessibilitySummary || accessibilitySummary.status !== 'partial') return undefined;
+          const restrictedFrames =
+            accessibilitySummary.crossOriginFramesSkipped +
+            accessibilitySummary.inaccessibleFramesSkipped;
+          const sel =
+            accessibilityCoverage.mode === 'representative'
+              ? Math.min(accessibilityCoverage.maxSelectedPages, progress.pagesInspected)
+              : accessibilityCoverage.mode === 'explicit_urls'
+                ? a11yExplicitNormalized.size
+                : progress.pagesInspected;
+          if (accessibilitySummary.pagesAnalyzed >= sel && restrictedFrames > 0) {
+            return `${accessibilitySummary.pagesAnalyzed}/${sel} pages analyzed (${restrictedFrames} cross-origin/inaccessible frame(s) skipped)`;
+          }
+          return undefined;
+        })(),
       }),
       buildModuleCoverageSummary({
         moduleId: 'responsive',
