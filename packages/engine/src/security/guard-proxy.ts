@@ -230,6 +230,7 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
     if (!verifyProxyAuth(req.headers['proxy-authorization'], expectedAuthBuffer)) {
       res.writeHead(407, {
         'Proxy-Authenticate': 'Basic realm="SiteLens Guard Proxy"',
+        'X-SiteLens-Proxy-Auth': limitToken,
         'Content-Type': 'text/plain; charset=utf-8',
       });
       res.end('Proxy authentication required.');
@@ -406,7 +407,7 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
     if (!verifyProxyAuth(req.headers['proxy-authorization'], expectedAuthBuffer)) {
       if (!sock.destroyed) {
         sock.write(
-          'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="SiteLens Guard Proxy"\r\nConnection: close\r\n\r\n',
+          `HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="SiteLens Guard Proxy"\r\nX-SiteLens-Proxy-Auth: ${limitToken}\r\nConnection: close\r\n\r\n`,
         );
         sock.destroy();
       }

@@ -57,7 +57,7 @@ describe('@sitelens/api integration', () => {
     expect(health.body.activeRunId).toBeNull();
 
     const targets = await request(app).get('/api/targets').expect(200);
-    expect(targets.body.targets).toHaveLength(12);
+    expect(targets.body.targets).toHaveLength(17);
     expect(targets.body.targets.map((t: { id: string }) => t.id)).toEqual([
       'healthy-demo',
       'faulty-demo',
@@ -71,6 +71,11 @@ describe('@sitelens/api integration', () => {
       'responsive-meta-demo',
       'responsive-ambiguous-demo',
       'responsive-mixed-demo',
+      'xb-healthy-demo',
+      'xb-js-fault-demo',
+      'xb-resource-fault-demo',
+      'xb-legit-diff-demo',
+      'xb-mixed-demo',
     ]);
   });
 
@@ -714,4 +719,113 @@ describe('@sitelens/api integration', () => {
 
     await runService.waitForIdle();
   });
+
+  it('serves /api/browsers, runs Phase 3B.2 cross-browser demo & crawl fixtures, and serves PNG artifacts', async () => {
+    const xbDir = join(tempDataDir, 'xb-api-flow');
+    const config = loadApiConfig({
+      demoSiteOrigin: demoSite.origin,
+      dataDir: xbDir,
+    });
+    const { app, runService } = createApiApp(config);
+
+    // 1. Browser availability endpoint
+    const browsersRes = await request(app).get('/api/browsers').expect(200);
+    expect(browsersRes.body.browsers).toHaveLength(3);
+    expect(browsersRes.body.browsers.map((b: { engine: string }) => b.engine)).toEqual([
+      'chromium',
+      'firefox',
+      'webkit',
+    ]);
+
+    // 2. Single-page Firefox JS fault fixture
+    const startJsFault = await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'demo',
+        targetId: 'xb-js-fault-demo',
+        crossBrowser: {
+          enabled: true,
+          engines: ['chromium', 'firefox', 'webkit'],
+          captureScreenshots: true,
+        },
+      })
+      .expect(202);
+    const done = await pollUntilTerminal(app, startJsFault.body.id);
+    expect(done.executionStatus).toBe('completed');
+    expect(done.overallOutcome).toBe('issues_found');
+    expect(done.crossBrowserSummary?.completedCombinations).toBe(3);
+
+    const full = await request(app).get(`/api/runs/${done.id}/cross-browser`).expect(200);
+    const ffGroup = (
+      full.body.groups as Array<{ checkId: string; affectedEngines: string[] }>
+    ).find((g) => g.checkId === 'js_exception');
+    expect(ffGroup?.affectedEngines).toEqual(['firefox']);
+
+    const ffShotUrl = (
+      full.body.cells as Array<{ engine: string; screenshotUrl: string | null }>
+    ).find((c) => c.engine === 'firefox')?.screenshotUrl;
+    expect(ffShotUrl).toBeTruthy();
+    const shotRes = await request(app)
+      .get(ffShotUrl!)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect(shotRes.headers['content-type']).toBe('image/png');
+    expect((shotRes.body as Buffer).subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
+
+    // Path traversal guard
+    await request(app).get('/api/runs/..%2Fsecret/cross-browser').expect(400);
+
+    // 3. Multi-page cross-browser fixture crawl (Fixture F)
+    const startCrawl = await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'crawl',
+        fixtureId: 'xb-multipage-demo',
+        config: {
+          preset: 'quick',
+          maxPages: 10,
+          maxDepth: 2,
+          checkBrokenLinks: false,
+          captureScreenshots: true,
+        },
+        crossBrowser: {
+          enabled: true,
+          engines: ['chromium', 'firefox', 'webkit'],
+          captureScreenshots: true,
+        },
+      })
+      .expect(202);
+    const crawlDone = await pollUntilTerminal(app, startCrawl.body.id);
+    expect(crawlDone.executionStatus).toBe('completed');
+    expect(crawlDone.crossBrowserSummary?.fullyAnalyzedPages).toBe(5);
+    expect(crawlDone.crossBrowserSummary?.reusedChromiumCount).toBe(5);
+
+    const crawlXb = await request(app).get(`/api/runs/${crawlDone.id}/cross-browser`).expect(200);
+    const sharedFf = (
+      crawlXb.body.groups as Array<{
+        checkId: string;
+        affectedEngines: string[];
+        affectedPageCount: number;
+      }>
+    ).find((g) => g.checkId === 'js_exception');
+    expect(sharedFf?.affectedEngines).toEqual(['firefox']);
+    expect(sharedFf?.affectedPageCount).toBe(2);
+
+    const wk404 = (
+      crawlXb.body.groups as Array<{
+        checkId: string;
+        affectedEngines: string[];
+        affectedPageCount: number;
+      }>
+    ).find((g) => g.checkId === 'resource_failure');
+    expect(wk404?.affectedEngines).toEqual(['webkit']);
+    expect(wk404?.affectedPageCount).toBe(1);
+
+    await runService.waitForIdle();
+  }, 60_000);
 });

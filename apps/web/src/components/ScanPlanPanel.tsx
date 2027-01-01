@@ -11,6 +11,7 @@ const MODULE_LABELS: Record<string, string> = {
   links: 'Broken Links',
   accessibility: 'Accessibility (axe-core)',
   responsive: 'Responsive Viewports',
+  cross_browser: 'Cross-Browser Engines',
 };
 
 export function ScanPlanPanel({ run }: ScanPlanPanelProps) {
@@ -111,7 +112,9 @@ export function ScanPlanPanel({ run }: ScanPlanPanelProps) {
             <span className="font-mono">{plan.budgetReservations.primaryDiscoveryAllowance}</span> ·
             Links <span className="font-mono">{plan.budgetReservations.linkCheckingReserve}</span> ·
             Responsive{' '}
-            <span className="font-mono">{plan.budgetReservations.responsiveReserve}</span>{' '}
+            <span className="font-mono">{plan.budgetReservations.responsiveReserve}</span> ·
+            Cross-Browser{' '}
+            <span className="font-mono">{plan.budgetReservations.crossBrowserReserve ?? 0}</span>{' '}
             <span className="text-slate-600">({plan.budgetReservations.redistributionPolicy})</span>
           </span>
         </div>

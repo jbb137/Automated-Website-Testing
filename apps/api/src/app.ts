@@ -2,6 +2,7 @@ import cors from 'cors';
 import express, { type Express } from 'express';
 import type { ApiConfig } from './config.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
+import { createBrowsersRouter } from './routes/browsers.js';
 import { createHealthRouter } from './routes/health.js';
 import { createRunsRouter } from './routes/runs.js';
 import { createTargetsRouter } from './routes/targets.js';
@@ -62,6 +63,7 @@ export function createApiApp(config: ApiConfig, dependencies: AppDependencies = 
   app.use(express.json({ limit: '64kb' }));
 
   app.use('/api/health', createHealthRouter(config, runService));
+  app.use('/api/browsers', createBrowsersRouter());
   app.use('/api/targets', createTargetsRouter());
   app.use('/api/runs', createRunsRouter(runService));
 

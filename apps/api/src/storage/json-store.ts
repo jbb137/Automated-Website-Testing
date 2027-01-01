@@ -7,6 +7,7 @@ import {
   CrawlGroupsPayloadSchema,
   CrawlLinksPayloadSchema,
   CrawlPageRecordSchema,
+  CrossBrowserRunPayloadSchema,
   ResponsiveRunPayloadSchema,
   RunRecordSchema,
   UuidSchema,
@@ -16,6 +17,7 @@ import {
   type CrawlGroupsPayload,
   type CrawlLinksPayload,
   type CrawlPageRecord,
+  type CrossBrowserRunPayload,
   type ResponsiveRunPayload,
   type RunRecord,
   type RunSummary,
@@ -297,6 +299,33 @@ export class JsonRunRepository implements RunRepository {
     }
     const raw = await readFile(targetPath, 'utf8');
     return ResponsiveRunPayloadSchema.parse(JSON.parse(raw));
+  }
+
+  async saveCrossBrowserReport(payload: CrossBrowserRunPayload): Promise<void> {
+    assertSafeUuid(payload.runId, 'runId');
+    const validated = CrossBrowserRunPayloadSchema.parse(payload);
+    await this.enqueueWrite(`${validated.runId}:cross-browser`, async () => {
+      await this.ensureDirectories();
+      const dir = this.resolveSafeChild(this.crawlPagesDir, validated.runId);
+      await mkdir(dir, { recursive: true });
+      const targetPath = this.resolveSafeChild(
+        this.crawlPagesDir,
+        validated.runId,
+        'cross-browser.json',
+      );
+      await this.writeJsonAtomic(targetPath, validated);
+    });
+  }
+
+  async getCrossBrowserReport(runId: string): Promise<CrossBrowserRunPayload | null> {
+    assertSafeUuid(runId, 'runId');
+    await this.ensureDirectories();
+    const targetPath = this.resolveSafeChild(this.crawlPagesDir, runId, 'cross-browser.json');
+    if (!existsSync(targetPath)) {
+      return null;
+    }
+    const raw = await readFile(targetPath, 'utf8');
+    return CrossBrowserRunPayloadSchema.parse(JSON.parse(raw));
   }
 
   async saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata> {

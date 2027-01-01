@@ -177,12 +177,19 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
     run.responsiveSummary && run.responsiveSummary.status !== 'not_run'
       ? run.responsiveSummary
       : null;
+  const xb =
+    run.crossBrowserSummary && run.crossBrowserSummary.status !== 'not_run'
+      ? run.crossBrowserSummary
+      : null;
   const hasA11yViolations = a11y !== null && a11y.uniqueViolationRuleGroups > 0;
   const hasRespIssues = resp !== null && resp.uniqueDetectedIssueGroups > 0;
   const hasRespVerify = resp !== null && resp.uniqueNeedsVerificationGroups > 0;
+  const hasXbIssues = xb !== null && xb.uniqueDetectedIssueGroups > 0;
+  const hasXbVerify = xb !== null && xb.uniqueNeedsVerificationGroups > 0;
   const unified = run.overallOutcome ?? run.siteOutcome;
-  const hasOtherModuleEnabled = a11y !== null || resp !== null;
-  const unifiedIsIssues = unified === 'issues_found' || hasA11yViolations || hasRespIssues;
+  const hasOtherModuleEnabled = a11y !== null || resp !== null || xb !== null;
+  const unifiedIsIssues =
+    unified === 'issues_found' || hasA11yViolations || hasRespIssues || hasXbIssues;
   const unifiedIsInconclusive =
     !unifiedIsIssues &&
     (unified === 'inconclusive' ||
@@ -190,7 +197,10 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
       a11y?.status === 'failed' ||
       resp?.status === 'partial' ||
       resp?.status === 'failed' ||
-      hasRespVerify);
+      xb?.status === 'partial' ||
+      xb?.status === 'failed' ||
+      hasRespVerify ||
+      hasXbVerify);
 
   const bannerContainerClass = unifiedIsIssues
     ? 'border-amber-200 bg-amber-50/70'
@@ -279,6 +289,27 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
                         : hasRespVerify
                           ? `Resp: ${resp.uniqueNeedsVerificationGroups} verify`
                           : 'Resp: 0 issues'}
+                </span>
+              )}
+              {xb && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${
+                    hasXbIssues
+                      ? 'bg-rose-50 text-rose-800 ring-rose-200'
+                      : xb.status === 'partial' || xb.status === 'failed' || hasXbVerify
+                        ? 'bg-amber-50 text-amber-800 ring-amber-200'
+                        : 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                  }`}
+                >
+                  {hasXbIssues
+                    ? `XB: ${xb.uniqueDetectedIssueGroups} issue${xb.uniqueDetectedIssueGroups === 1 ? '' : 's'}`
+                    : xb.status === 'partial'
+                      ? 'XB: Partial'
+                      : xb.status === 'failed'
+                        ? 'XB: Unavailable'
+                        : hasXbVerify
+                          ? `XB: ${xb.uniqueNeedsVerificationGroups} verify`
+                          : 'XB: 0 issues'}
                 </span>
               )}
               <span

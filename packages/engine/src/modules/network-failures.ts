@@ -20,15 +20,27 @@ export function createNetworkFailuresModule(): CheckModule {
   return {
     name: 'network-failures',
     attach(page: Page, context: RunContext): void {
+      const httpErrorUrls = new Set<string>();
       page.on('response', (response: Response) => {
         const status = response.status();
         if (status < 400) {
           return;
         }
 
+        // Ignore our own local guard-proxy's initial HTTP 407 auth challenge (Firefox retries
+        // automatically with Proxy-Authorization); verified via unforgeable per-run token.
+        if (
+          status === 407 &&
+          context.proxyLimitToken !== null &&
+          response.headers()['x-sitelens-proxy-auth'] === context.proxyLimitToken
+        ) {
+          return;
+        }
+
         const request = response.request();
         const resourceType = request.resourceType();
         const url = redactSensitiveUrl(response.url());
+        httpErrorUrls.add(url);
         const pageUrl = page.url() || context.requestedUrl;
         const isMainFrame = request.frame() === page.mainFrame();
         const source = deriveSourceContext({
@@ -132,6 +144,12 @@ export function createNetworkFailuresModule(): CheckModule {
         // Suppress only the intentional abort issued when browser-guard hands off a validated 3xx redirect
         // to a fresh page.goto() so window.location and relative URLs resolve at the true destination.
         if (errorKind === 'aborted' && context.consumeRedirectHandoffUrl(request.url())) {
+          return;
+        }
+
+        // WebKit emits a secondary "Load request cancelled" transport failure after already reporting
+        // an HTTP >= 400 response for the exact same resource URL; keep the real HTTP error only.
+        if (/load request cancelled/i.test(errorText) && httpErrorUrls.has(url)) {
           return;
         }
 

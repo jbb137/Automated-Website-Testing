@@ -1,10 +1,12 @@
 import {
+  ALL_BROWSER_ENGINES,
   SCAN_STRATEGY_DEFAULTS,
   buildBudgetReservations,
   resolveCrawlLimitsSnapshot,
   resolveResponsiveProfiles,
   type CrawlConfig,
   type CrawlLimitsSnapshot,
+  type CrossBrowserConfig,
   type ModuleCoverageConfig,
   type ModuleCoverageSummary,
   type ResolvedScanPlan,
@@ -30,6 +32,7 @@ export interface PlanResolutionResult {
   crawlLimits: CrawlLimitsSnapshot;
   accessibilityCoverage: ModuleCoverageConfig;
   responsiveCoverage: ModuleCoverageConfig;
+  crossBrowserCoverage: ModuleCoverageConfig;
 }
 
 /**
@@ -41,6 +44,7 @@ export function resolveScanPlan(input: {
   config: CrawlConfig;
   accessibilityEnabled: boolean;
   responsive?: ResponsiveConfig;
+  crossBrowser?: CrossBrowserConfig;
   scanPlanRequest?: ScanPlanRequest;
   isDemoFixture?: boolean;
   limitsOverride?: Partial<CrawlLimitsSnapshot>;
@@ -78,9 +82,19 @@ export function resolveScanPlan(input: {
       ? { ...defaults.responsiveCoverage }
       : { mode: 'all_eligible', maxSelectedPages: crawlLimits.maxPagesAttempted, selectedUrls: [] };
 
+  const xbCoverage: ModuleCoverageConfig = input.scanPlanRequest?.crossBrowserCoverage
+    ? { ...input.scanPlanRequest.crossBrowserCoverage }
+    : hasExplicitStrategy
+      ? { ...defaults.crossBrowserCoverage }
+      : { mode: 'all_eligible', maxSelectedPages: crawlLimits.maxPagesAttempted, selectedUrls: [] };
+
   const respEnabled = Boolean(input.responsive?.enabled);
   const profiles =
     respEnabled && input.responsive ? resolveResponsiveProfiles(input.responsive) : [];
+
+  const xbEnabled = Boolean(input.crossBrowser?.enabled);
+  const xbEngines =
+    xbEnabled && input.crossBrowser ? [...input.crossBrowser.engines] : [...ALL_BROWSER_ENGINES];
 
   const prioritizeSecondaryBudget =
     input.scanPlanRequest?.prioritizeSecondaryBudget ?? hasExplicitStrategy;
@@ -90,6 +104,7 @@ export function resolveScanPlan(input: {
     globalMaxRequests: crawlLimits.maxRequests,
     checkBrokenLinks: input.config.checkBrokenLinks,
     responsiveEnabled: respEnabled,
+    crossBrowserEnabled: xbEnabled,
     prioritizeSecondaryBudget,
   });
 
@@ -97,6 +112,7 @@ export function resolveScanPlan(input: {
   if (input.accessibilityEnabled) executionOrder.push('accessibility');
   if (input.config.checkBrokenLinks) executionOrder.push('link_checking');
   if (respEnabled) executionOrder.push('responsive');
+  if (xbEnabled) executionOrder.push('cross_browser');
   executionOrder.push('aggregating');
 
   const scanPlan: ResolvedScanPlan = {
@@ -114,6 +130,10 @@ export function resolveScanPlan(input: {
     responsiveProfileIds: profiles.map((p) => p.id),
     responsiveProfileCount: profiles.length,
     responsiveCaptureScreenshots: Boolean(input.responsive?.captureScreenshots),
+    crossBrowserEnabled: xbEnabled,
+    crossBrowserCoverage: xbCoverage,
+    crossBrowserEngines: xbEngines,
+    crossBrowserCaptureScreenshots: Boolean(input.crossBrowser?.captureScreenshots ?? true),
     maxRequests: crawlLimits.maxRequests,
     maxTransferBytes: crawlLimits.maxTransferBytes,
     maxCrawlDurationMs: crawlLimits.maxCrawlDurationMs,
@@ -129,6 +149,7 @@ export function resolveScanPlan(input: {
     crawlLimits,
     accessibilityCoverage: a11yCoverage,
     responsiveCoverage: respCoverage,
+    crossBrowserCoverage: xbCoverage,
   };
 }
 

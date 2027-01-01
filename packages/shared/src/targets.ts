@@ -15,6 +15,11 @@ export const DemoTargetIdSchema = z.enum([
   'responsive-meta-demo',
   'responsive-ambiguous-demo',
   'responsive-mixed-demo',
+  'xb-healthy-demo',
+  'xb-js-fault-demo',
+  'xb-resource-fault-demo',
+  'xb-legit-diff-demo',
+  'xb-mixed-demo',
 ]);
 export type DemoTargetId = z.infer<typeof DemoTargetIdSchema>;
 
@@ -28,6 +33,7 @@ export const DemoTargetSchema = z.object({
   isControlledFixture: z.literal(true),
   isAccessibilityFixture: z.boolean().optional(),
   isResponsiveFixture: z.boolean().optional(),
+  isCrossBrowserFixture: z.boolean().optional(),
 });
 
 export type DemoTarget = z.infer<typeof DemoTargetSchema>;
@@ -175,6 +181,63 @@ export const DEMO_TARGETS: readonly DemoTarget[] = [
     isAccessibilityFixture: true,
     isResponsiveFixture: true,
   },
+  {
+    id: 'xb-healthy-demo',
+    name: 'Healthy Cross-Browser Site (Fixture A)',
+    description:
+      'Well-structured desktop page exercising text, navigation, images, flex/grid layout, named controls, and safe JavaScript across Chromium, Firefox, and WebKit.',
+    path: '/xb/healthy',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary: '0 expected confirmed compatibility defects across available engines.',
+    isControlledFixture: true,
+    isCrossBrowserFixture: true,
+  },
+  {
+    id: 'xb-js-fault-demo',
+    name: 'Browser-Specific JS Fault (Fixture B)',
+    description:
+      'Controlled fixture that intentionally throws an uncaught TypeError when served to Playwright Firefox while succeeding in Chromium and WebKit.',
+    path: '/xb/js-fault',
+    expectedOutcome: 'issues_found',
+    expectedFindingsSummary: 'Firefox-only uncaught JS exception flagged with baseline comparison.',
+    isControlledFixture: true,
+    isCrossBrowserFixture: true,
+  },
+  {
+    id: 'xb-resource-fault-demo',
+    name: 'Browser-Specific Resource Fault (Fixture C)',
+    description:
+      'Controlled fixture returning HTTP 404 for a stylesheet asset specifically when requested by Playwright WebKit while succeeding in Chromium and Firefox.',
+    path: '/xb/resource-fault',
+    expectedOutcome: 'issues_found',
+    expectedFindingsSummary: 'WebKit-only missing stylesheet HTTP 404 detected.',
+    isControlledFixture: true,
+    isCrossBrowserFixture: true,
+  },
+  {
+    id: 'xb-legit-diff-demo',
+    name: 'Legitimate Browser Differences (Fixture D)',
+    description:
+      'Uses native form controls, system fonts, and default browser styling where subtle visual variations are expected and must not count as defects.',
+    path: '/xb/legit-diff',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary: '0 expected confirmed compatibility defects.',
+    isControlledFixture: true,
+    isCrossBrowserFixture: true,
+  },
+  {
+    id: 'xb-mixed-demo',
+    name: 'Mixed 4-Module Demo (Fixture E)',
+    description:
+      'Combines core diagnostic faults, accessibility violations, mobile responsive overflow, and a Firefox-specific JavaScript error.',
+    path: '/xb/mixed',
+    expectedOutcome: 'issues_found',
+    expectedFindingsSummary: 'All 4 modules report findings independently under a unified outcome.',
+    isControlledFixture: true,
+    isAccessibilityFixture: true,
+    isResponsiveFixture: true,
+    isCrossBrowserFixture: true,
+  },
 ] as const;
 
 export const MultiPageFixtureIdSchema = z.enum([
@@ -182,6 +245,7 @@ export const MultiPageFixtureIdSchema = z.enum([
   'a11y-multipage-demo',
   'responsive-multipage-demo',
   'heavy-multipage-demo',
+  'xb-multipage-demo',
 ]);
 export type MultiPageFixtureId = z.infer<typeof MultiPageFixtureIdSchema>;
 
@@ -193,6 +257,7 @@ export interface MultiPageFixtureTarget {
   isControlledFixture: true;
   isAccessibilityFixture?: boolean;
   isResponsiveFixture?: boolean;
+  isCrossBrowserFixture?: boolean;
 }
 
 export const MULTI_PAGE_DEMO_TARGET: MultiPageFixtureTarget = {
@@ -235,6 +300,16 @@ export const HEAVY_MULTI_PAGE_DEMO_TARGET: MultiPageFixtureTarget = {
   isResponsiveFixture: true,
 };
 
+export const XB_MULTI_PAGE_DEMO_TARGET: MultiPageFixtureTarget = {
+  id: 'xb-multipage-demo',
+  name: 'Multi-Page Cross-Browser Site (Fixture F)',
+  description:
+    'Controlled 4-page fixture with a healthy homepage, recurring Firefox-only JS fault across 2 pages, page-specific WebKit HTTP 404 stylesheet, and native controls page.',
+  path: '/xb/multipage/',
+  isControlledFixture: true,
+  isCrossBrowserFixture: true,
+};
+
 export function resolveMultiPageFixtureUrl(
   origin: string = DEFAULT_DEMO_SITE_ORIGIN,
   fixtureId: MultiPageFixtureId = 'multipage-demo',
@@ -247,7 +322,9 @@ export function resolveMultiPageFixtureUrl(
         ? RESPONSIVE_MULTI_PAGE_DEMO_TARGET
         : fixtureId === 'heavy-multipage-demo'
           ? HEAVY_MULTI_PAGE_DEMO_TARGET
-          : MULTI_PAGE_DEMO_TARGET;
+          : fixtureId === 'xb-multipage-demo'
+            ? XB_MULTI_PAGE_DEMO_TARGET
+            : MULTI_PAGE_DEMO_TARGET;
   return `${normalizedOrigin}${target.path}`;
 }
 

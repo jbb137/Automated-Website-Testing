@@ -148,6 +148,37 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                               No Resp
                             </span>
                           )}
+                          {run.crossBrowserSummary &&
+                          run.crossBrowserSummary.status !== 'not_run' ? (
+                            <span
+                              title={`Cross-browser (${run.crossBrowserSummary.enginesSelected.join(', ')}): ${run.crossBrowserSummary.coverageLabel}`}
+                              className={`inline-flex whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
+                                run.crossBrowserSummary.uniqueDetectedIssueGroups > 0
+                                  ? 'bg-rose-50 text-rose-800 ring-rose-200'
+                                  : run.crossBrowserSummary.status === 'partial' ||
+                                      run.crossBrowserSummary.status === 'failed' ||
+                                      run.crossBrowserSummary.uniqueNeedsVerificationGroups > 0
+                                    ? 'bg-amber-50 text-amber-800 ring-amber-200'
+                                    : 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                              }`}
+                            >
+                              XB:{' '}
+                              {run.crossBrowserSummary.status === 'failed'
+                                ? 'Unavailable'
+                                : run.crossBrowserSummary.status === 'cancelled'
+                                  ? 'Cancelled'
+                                  : run.crossBrowserSummary.status === 'partial'
+                                    ? 'Partial'
+                                    : `${run.crossBrowserSummary.uniqueDetectedIssueGroups} issue${run.crossBrowserSummary.uniqueDetectedIssueGroups === 1 ? '' : 's'}`}
+                            </span>
+                          ) : (
+                            <span
+                              title="Cross-browser testing was not performed on this run"
+                              className="inline-flex whitespace-nowrap rounded-full bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200"
+                            >
+                              No XB
+                            </span>
+                          )}
                           {run.scanStrategy && (
                             <span className="inline-flex whitespace-nowrap rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-slate-200 capitalize">
                               {run.scanStrategy}
@@ -185,7 +216,9 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                           ((run.accessibilitySummary &&
                             run.accessibilitySummary.uniqueViolationRuleGroups > 0) ||
                             (run.responsiveSummary &&
-                              run.responsiveSummary.uniqueDetectedIssueGroups > 0))
+                              run.responsiveSummary.uniqueDetectedIssueGroups > 0) ||
+                            (run.crossBrowserSummary &&
+                              run.crossBrowserSummary.uniqueDetectedIssueGroups > 0))
                             ? 'Issues Found'
                             : badge.label}
                         </span>

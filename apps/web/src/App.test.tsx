@@ -145,6 +145,8 @@ const FAULTY_RUN: RunRecord = {
   accessibilitySummary: null,
   responsiveConfig: null,
   responsiveSummary: null,
+  crossBrowserConfig: null,
+  crossBrowserSummary: null,
   overallOutcome: 'issues_found',
   moduleOutcomes: null,
   moduleResults: [],
@@ -281,6 +283,43 @@ describe('SiteLens QA Dashboard (App)', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/health') return mockJsonResponse(HEALTH_OK);
+      if (url.startsWith('/api/browsers')) {
+        return mockJsonResponse({
+          browsers: [
+            {
+              engine: 'chromium',
+              label: 'Chromium',
+              status: 'available',
+              version: '161.0',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install chromium',
+              scopeNote: 'Chromium engine',
+            },
+            {
+              engine: 'firefox',
+              label: 'Firefox',
+              status: 'available',
+              version: '162.0',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install firefox',
+              scopeNote: 'Firefox engine',
+            },
+            {
+              engine: 'webkit',
+              label: 'WebKit',
+              status: 'available',
+              version: '27.2',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install webkit',
+              scopeNote: 'WebKit engine',
+            },
+          ],
+          checkedAt: '2026-12-31T16:00:00.000Z',
+        });
+      }
       if (url === '/api/targets') return mockJsonResponse({ targets: DEMO_TARGETS });
       if (url === '/api/runs' && (!init?.method || init.method === 'GET')) {
         return mockJsonResponse({ runs: [] });
@@ -310,6 +349,43 @@ describe('SiteLens QA Dashboard (App)', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/health') return mockJsonResponse(HEALTH_OK);
+      if (url.startsWith('/api/browsers')) {
+        return mockJsonResponse({
+          browsers: [
+            {
+              engine: 'chromium',
+              label: 'Chromium',
+              status: 'available',
+              version: '161.0',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install chromium',
+              scopeNote: 'Chromium engine',
+            },
+            {
+              engine: 'firefox',
+              label: 'Firefox',
+              status: 'available',
+              version: '162.0',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install firefox',
+              scopeNote: 'Firefox engine',
+            },
+            {
+              engine: 'webkit',
+              label: 'WebKit',
+              status: 'available',
+              version: '27.2',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install webkit',
+              scopeNote: 'WebKit engine',
+            },
+          ],
+          checkedAt: '2026-12-31T16:00:00.000Z',
+        });
+      }
       if (url === '/api/targets') return mockJsonResponse({ targets: DEMO_TARGETS });
       if (url === '/api/runs' && (!init?.method || init.method === 'GET')) {
         return mockJsonResponse({ runs: [] });
@@ -387,6 +463,43 @@ describe('SiteLens QA Dashboard (App)', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/health') return mockJsonResponse(HEALTH_OK);
+      if (url.startsWith('/api/browsers')) {
+        return mockJsonResponse({
+          browsers: [
+            {
+              engine: 'chromium',
+              label: 'Chromium',
+              status: 'available',
+              version: '161.0',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install chromium',
+              scopeNote: 'Chromium engine',
+            },
+            {
+              engine: 'firefox',
+              label: 'Firefox',
+              status: 'available',
+              version: '162.0',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install firefox',
+              scopeNote: 'Firefox engine',
+            },
+            {
+              engine: 'webkit',
+              label: 'WebKit',
+              status: 'available',
+              version: '27.2',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install webkit',
+              scopeNote: 'WebKit engine',
+            },
+          ],
+          checkedAt: '2026-12-31T16:00:00.000Z',
+        });
+      }
       if (url === '/api/targets') return mockJsonResponse({ targets: DEMO_TARGETS });
       if (url === '/api/runs' && (!init?.method || init.method === 'GET')) {
         return mockJsonResponse({ runs: [] });
@@ -588,6 +701,43 @@ describe('SiteLens QA Dashboard (App)', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/health') return mockJsonResponse(HEALTH_OK);
+      if (url.startsWith('/api/browsers')) {
+        return mockJsonResponse({
+          browsers: [
+            {
+              engine: 'chromium',
+              label: 'Chromium',
+              status: 'available',
+              version: '161.0',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install chromium',
+              scopeNote: 'Chromium engine',
+            },
+            {
+              engine: 'firefox',
+              label: 'Firefox',
+              status: 'available',
+              version: '162.0',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install firefox',
+              scopeNote: 'Firefox engine',
+            },
+            {
+              engine: 'webkit',
+              label: 'WebKit',
+              status: 'available',
+              version: '27.2',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install webkit',
+              scopeNote: 'WebKit engine',
+            },
+          ],
+          checkedAt: '2026-12-31T16:00:00.000Z',
+        });
+      }
       if (url === '/api/targets') return mockJsonResponse({ targets: DEMO_TARGETS });
       if (url === '/api/runs' && (!init?.method || init.method === 'GET')) {
         return mockJsonResponse({ runs: [] });
@@ -646,6 +796,43 @@ describe('SiteLens QA Dashboard (App)', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/health') return mockJsonResponse(HEALTH_OK);
+      if (url.startsWith('/api/browsers')) {
+        return mockJsonResponse({
+          browsers: [
+            {
+              engine: 'chromium',
+              label: 'Chromium',
+              status: 'available',
+              version: '161.0',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install chromium',
+              scopeNote: 'Chromium engine',
+            },
+            {
+              engine: 'firefox',
+              label: 'Firefox',
+              status: 'available',
+              version: '162.0',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install firefox',
+              scopeNote: 'Firefox engine',
+            },
+            {
+              engine: 'webkit',
+              label: 'WebKit',
+              status: 'available',
+              version: '27.2',
+              executableExists: true,
+              message: 'Ready',
+              installCommand: 'npx playwright install webkit',
+              scopeNote: 'WebKit engine',
+            },
+          ],
+          checkedAt: '2026-12-31T16:00:00.000Z',
+        });
+      }
       if (url === '/api/targets') return mockJsonResponse({ targets: DEMO_TARGETS });
       if (url === '/api/runs' && (!init?.method || init.method === 'GET')) {
         return mockJsonResponse({
@@ -679,10 +866,11 @@ describe('SiteLens QA Dashboard (App)', () => {
       screen.getByRole('radio', { name: /Mixed Diagnostic & A11y Demo \(Fixture E\)/i }),
     ).toBeInTheDocument();
 
-    // Run History shows muted "No A11y" and "No Resp" pills for legacy run (never "0")
+    // Run History shows muted "No A11y", "No Resp", and "No XB" pills for legacy run (never "0")
     await user.click(screen.getByRole('button', { name: /Run History/i }));
     expect(await screen.findByText('No A11y')).toBeInTheDocument();
     expect(screen.getByText('No Resp')).toBeInTheDocument();
+    expect(screen.getByText('No XB')).toBeInTheDocument();
 
     // Dedicated Accessibility route lists Fixture C as well and renders honest empty state
     await user.click(screen.getByRole('button', { name: /^Accessibility$/i }));
@@ -695,5 +883,13 @@ describe('SiteLens QA Dashboard (App)', () => {
     expect(await screen.findByText(/Responsive & Multi-Viewport Analysis/i)).toBeInTheDocument();
     expect(screen.getByText(/Multi-Page Responsive Site \(Fixture E\)/i)).toBeInTheDocument();
     expect(screen.getByText('No responsive scan selected yet')).toBeInTheDocument();
+
+    // Dedicated Cross-Browser route lists Fixture F and renders honest empty state
+    await user.click(screen.getByRole('button', { name: /^Cross-Browser$/i }));
+    expect(
+      await screen.findByRole('heading', { name: 'Cross-Browser Compatibility Analysis' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Multi-Page Cross-Browser Site \(Fixture F\)/i)).toBeInTheDocument();
+    expect(screen.getByText('No cross-browser scan selected yet')).toBeInTheDocument();
   });
 });

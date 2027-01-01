@@ -53,6 +53,7 @@ export const UnifiedModuleOutcomesSchema = z.object({
   coreDiagnostics: ModuleOutcomeStatusSchema.default('not_run'),
   accessibility: ModuleOutcomeStatusSchema.default('not_run'),
   responsive: ModuleOutcomeStatusSchema.default('not_run'),
+  crossBrowser: ModuleOutcomeStatusSchema.default('not_run'),
   overallOutcome: SiteOutcomeSchema.nullable().default(null),
   overallSummary: z.string().default(''),
 });
@@ -79,6 +80,13 @@ export function computeUnifiedModuleOutcomes(input: {
     uniqueDetectedIssueGroups: number;
     uniqueNeedsVerificationGroups: number;
     unattemptedCombinations: number;
+  } | null;
+  crossBrowser?: {
+    status: 'not_run' | 'completed' | 'partial' | 'skipped' | 'failed' | 'cancelled';
+    uniqueDetectedIssueGroups: number;
+    uniqueNeedsVerificationGroups: number;
+    unattemptedCombinations: number;
+    unavailableCombinations?: number;
   } | null;
 }): UnifiedModuleOutcomes {
   const coreDiagnostics: ModuleOutcomeStatus =
@@ -125,6 +133,22 @@ export function computeUnifiedModuleOutcomes(input: {
               ? 'needs_verification'
               : 'passed';
 
+  const xb = input.crossBrowser ?? null;
+  const crossBrowser: ModuleOutcomeStatus =
+    !xb || xb.status === 'not_run'
+      ? 'not_run'
+      : xb.status === 'failed' || xb.status === 'cancelled' || xb.status === 'skipped'
+        ? 'unavailable'
+        : xb.uniqueDetectedIssueGroups > 0
+          ? 'issues_found'
+          : xb.status === 'partial' ||
+              xb.unattemptedCombinations > 0 ||
+              (xb.unavailableCombinations ?? 0) > 0
+            ? 'partial'
+            : xb.uniqueNeedsVerificationGroups > 0
+              ? 'needs_verification'
+              : 'passed';
+
   if (
     input.executionStatus === 'queued' ||
     input.executionStatus === 'running' ||
@@ -135,6 +159,7 @@ export function computeUnifiedModuleOutcomes(input: {
       coreDiagnostics,
       accessibility,
       responsive,
+      crossBrowser,
       overallOutcome: null,
       overallSummary:
         input.executionStatus === 'queued'
@@ -150,6 +175,7 @@ export function computeUnifiedModuleOutcomes(input: {
   const statuses: ModuleOutcomeStatus[] = [coreDiagnostics];
   if (accessibility !== 'not_run') statuses.push(accessibility);
   if (responsive !== 'not_run') statuses.push(responsive);
+  if (crossBrowser !== 'not_run') statuses.push(crossBrowser);
 
   let overallOutcome: SiteOutcome;
   if (input.executionStatus === 'cancelled') {
@@ -204,10 +230,25 @@ export function computeUnifiedModuleOutcomes(input: {
     );
   }
 
+  if (crossBrowser !== 'not_run') {
+    parts.push(
+      crossBrowser === 'passed'
+        ? 'Cross-browser: no issues detected in completed checks'
+        : crossBrowser === 'issues_found'
+          ? `Cross-browser: ${xb!.uniqueDetectedIssueGroups} issue group(s)`
+          : crossBrowser === 'partial'
+            ? 'Cross-browser: partial'
+            : crossBrowser === 'needs_verification'
+              ? `Cross-browser: ${xb!.uniqueNeedsVerificationGroups} needs verification`
+              : 'Cross-browser: unavailable',
+    );
+  }
+
   return {
     coreDiagnostics,
     accessibility,
     responsive,
+    crossBrowser,
     overallOutcome,
     overallSummary: parts.join(' · '),
   };

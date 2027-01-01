@@ -4,6 +4,7 @@ import type {
   CrawlGroupsPayload,
   CrawlLinksPayload,
   CrawlPageRecord,
+  CrossBrowserRunPayload,
   ResponsiveRunPayload,
   RunRecord,
   RunSummary,
@@ -34,6 +35,8 @@ export interface RunRepository {
   getAccessibilityReport(runId: string): Promise<AccessibilityRunPayload | null>;
   saveResponsiveReport(payload: ResponsiveRunPayload): Promise<void>;
   getResponsiveReport(runId: string): Promise<ResponsiveRunPayload | null>;
+  saveCrossBrowserReport(payload: CrossBrowserRunPayload): Promise<void>;
+  getCrossBrowserReport(runId: string): Promise<CrossBrowserRunPayload | null>;
   saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata>;
   resolveArtifactFilePath(runId: string, artifactId: string): Promise<string | null>;
 }

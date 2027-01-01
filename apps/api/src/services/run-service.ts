@@ -6,6 +6,7 @@ import {
   MULTI_PAGE_DEMO_TARGET,
   RESPONSIVE_MULTI_PAGE_DEMO_TARGET,
   SCAN_STRATEGY_DEFAULTS,
+  XB_MULTI_PAGE_DEMO_TARGET,
   countClassifications,
   countSeverities,
   emptyClassificationCounts,
@@ -25,6 +26,8 @@ import {
   type CrawlGroupsPayload,
   type CrawlLinksPayload,
   type CrawlPageRecord,
+  type CrossBrowserConfig,
+  type CrossBrowserRunPayload,
   type DemoTargetId,
   type MultiPageFixtureId,
   type ResponsiveConfig,
@@ -186,6 +189,7 @@ export class RunService {
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
     _scanPlan?: ScanPlanRequest,
+    crossBrowser?: CrossBrowserConfig,
   ): Promise<RunRecord> {
     this.assertNoActiveRun();
 
@@ -248,6 +252,8 @@ export class RunService {
       accessibilitySummary: null,
       responsiveConfig: responsive ?? null,
       responsiveSummary: null,
+      crossBrowserConfig: crossBrowser ?? null,
+      crossBrowserSummary: null,
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
@@ -277,6 +283,7 @@ export class RunService {
       this.activeAbortController.signal,
       accessibility,
       responsive,
+      crossBrowser,
     );
     return initialRun;
   }
@@ -287,6 +294,7 @@ export class RunService {
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
     _scanPlan?: ScanPlanRequest,
+    crossBrowser?: CrossBrowserConfig,
   ): Promise<RunRecord> {
     if (!this.externalScanEnabled) {
       throw new HttpError(
@@ -373,6 +381,8 @@ export class RunService {
       accessibilitySummary: null,
       responsiveConfig: responsive ?? null,
       responsiveSummary: null,
+      crossBrowserConfig: crossBrowser ?? null,
+      crossBrowserSummary: null,
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
@@ -401,6 +411,7 @@ export class RunService {
       this.activeAbortController.signal,
       accessibility,
       responsive,
+      crossBrowser,
     );
     return initialRun;
   }
@@ -411,13 +422,15 @@ export class RunService {
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
     scanPlan?: ScanPlanRequest,
+    crossBrowser?: CrossBrowserConfig,
   ): Promise<RunRecord> {
     this.assertNoActiveRun();
     if (
       fixtureId !== 'multipage-demo' &&
       fixtureId !== 'a11y-multipage-demo' &&
       fixtureId !== 'responsive-multipage-demo' &&
-      fixtureId !== 'heavy-multipage-demo'
+      fixtureId !== 'heavy-multipage-demo' &&
+      fixtureId !== 'xb-multipage-demo'
     ) {
       throw new HttpError(400, 'INVALID_FIXTURE', `Unknown crawl fixture: ${fixtureId}`);
     }
@@ -428,7 +441,9 @@ export class RunService {
           ? RESPONSIVE_MULTI_PAGE_DEMO_TARGET
           : fixtureId === 'heavy-multipage-demo'
             ? HEAVY_MULTI_PAGE_DEMO_TARGET
-            : MULTI_PAGE_DEMO_TARGET;
+            : fixtureId === 'xb-multipage-demo'
+              ? XB_MULTI_PAGE_DEMO_TARGET
+              : MULTI_PAGE_DEMO_TARGET;
     const startUrl = resolveMultiPageFixtureUrl(this.demoSiteOrigin, fixtureId);
     const stratDefaults = scanPlan?.strategy ? SCAN_STRATEGY_DEFAULTS[scanPlan.strategy] : null;
     const limits = resolveCrawlLimitsSnapshot(config, {
@@ -490,6 +505,8 @@ export class RunService {
       accessibilitySummary: null,
       responsiveConfig: responsive ?? null,
       responsiveSummary: null,
+      crossBrowserConfig: crossBrowser ?? null,
+      crossBrowserSummary: null,
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
@@ -520,6 +537,7 @@ export class RunService {
       accessibility,
       responsive,
       scanPlan,
+      crossBrowser,
     );
     return initialRun;
   }
@@ -531,6 +549,7 @@ export class RunService {
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
     scanPlan?: ScanPlanRequest,
+    crossBrowser?: CrossBrowserConfig,
   ): Promise<RunRecord> {
     if (!this.externalScanEnabled || !this.siteCrawlEnabled) {
       throw new HttpError(
@@ -620,6 +639,8 @@ export class RunService {
       accessibilitySummary: null,
       responsiveConfig: responsive ?? null,
       responsiveSummary: null,
+      crossBrowserConfig: crossBrowser ?? null,
+      crossBrowserSummary: null,
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
@@ -650,6 +671,7 @@ export class RunService {
       accessibility,
       responsive,
       scanPlan,
+      crossBrowser,
     );
     return initialRun;
   }
@@ -664,6 +686,7 @@ export class RunService {
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
     scanPlan?: ScanPlanRequest,
+    crossBrowser?: CrossBrowserConfig,
   ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
@@ -687,6 +710,7 @@ export class RunService {
         config,
         accessibility,
         responsive,
+        crossBrowser,
         scanPlan,
         isDemoFixture,
         respectRobotsTxt: true,
@@ -824,6 +848,23 @@ export class RunService {
       if (crawlResult.responsivePayload) {
         await this.repository.saveResponsiveReport(crawlResult.responsivePayload);
       }
+      if (crawlResult.crossBrowserScreenshots && crawlResult.crossBrowserScreenshots.length > 0) {
+        for (const shot of crawlResult.crossBrowserScreenshots) {
+          await this.repository
+            .saveScreenshotArtifact({
+              runId: initialRun.id,
+              artifactId: shot.id,
+              buffer: shot.buffer,
+              width: shot.width,
+              height: shot.height,
+              capturedAt: shot.capturedAt,
+            })
+            .catch(() => undefined);
+        }
+      }
+      if (crawlResult.crossBrowserPayload) {
+        await this.repository.saveCrossBrowserReport(crawlResult.crossBrowserPayload);
+      }
 
       const firstPage = crawlResult.pageSummaries[0];
       const finalRun: RunRecord = {
@@ -867,6 +908,7 @@ export class RunService {
         severityCounts: countSeverities(crawlResult.findings),
         accessibilitySummary: crawlResult.accessibilitySummary,
         responsiveSummary: crawlResult.responsiveSummary,
+        crossBrowserSummary: crawlResult.crossBrowserSummary,
         overallOutcome: crawlResult.overallOutcome,
         moduleOutcomes: crawlResult.moduleOutcomes,
         moduleResults: crawlResult.moduleResults,
@@ -916,6 +958,7 @@ export class RunService {
     abortSignal: AbortSignal,
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
+    crossBrowser?: CrossBrowserConfig,
   ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
@@ -950,6 +993,7 @@ export class RunService {
         limits,
         accessibility,
         responsive,
+        crossBrowser,
         lookupFn: this.lookupFn,
         abortSignal,
         onStep: persistStep,
@@ -994,6 +1038,23 @@ export class RunService {
       }
       if (engineResult.responsivePayload) {
         await this.repository.saveResponsiveReport(engineResult.responsivePayload);
+      }
+      if (engineResult.crossBrowserScreenshots && engineResult.crossBrowserScreenshots.length > 0) {
+        for (const shot of engineResult.crossBrowserScreenshots) {
+          await this.repository
+            .saveScreenshotArtifact({
+              runId: initialRun.id,
+              artifactId: shot.id,
+              buffer: shot.buffer,
+              width: shot.width,
+              height: shot.height,
+              capturedAt: shot.capturedAt,
+            })
+            .catch(() => undefined);
+        }
+      }
+      if (engineResult.crossBrowserPayload) {
+        await this.repository.saveCrossBrowserReport(engineResult.crossBrowserPayload);
       }
 
       if (engineResult.screenshot) {
@@ -1077,6 +1138,7 @@ export class RunService {
         severityCounts: countSeverities(findings),
         accessibilitySummary: engineResult.accessibilitySummary,
         responsiveSummary: engineResult.responsiveSummary,
+        crossBrowserSummary: engineResult.crossBrowserSummary,
         overallOutcome: engineResult.overallOutcome,
         moduleOutcomes: engineResult.moduleOutcomes,
         moduleResults: engineResult.moduleResults,
@@ -1284,6 +1346,47 @@ export class RunService {
     return { ...payload, groups };
   }
 
+  async getCrossBrowserReport(
+    runId: string,
+    filters: {
+      engine?: string;
+      severity?: string;
+      classification?: string;
+      checkId?: string;
+      page?: string;
+      q?: string;
+    } = {},
+  ): Promise<CrossBrowserRunPayload | null> {
+    const payload = await this.repository.getCrossBrowserReport(runId);
+    if (!payload) return null;
+    const engine = filters.engine?.trim().toLowerCase();
+    const sev = filters.severity?.trim().toLowerCase();
+    const cls = filters.classification?.trim().toLowerCase();
+    const checkId = filters.checkId?.trim().toLowerCase();
+    const page = filters.page?.trim().toLowerCase();
+    const q = filters.q?.trim().toLowerCase();
+
+    const groups = payload.groups.filter((g) => {
+      if (engine && engine !== 'all' && !g.affectedEngines.includes(engine as never)) {
+        return false;
+      }
+      if (sev && sev !== 'all' && g.severity !== sev) return false;
+      if (cls && cls !== 'all' && g.classification !== cls) return false;
+      if (checkId && checkId !== 'all' && g.checkId !== checkId) return false;
+      if (page && page !== 'all' && !g.affectedPages.some((p) => p.toLowerCase().includes(page))) {
+        return false;
+      }
+      if (
+        q &&
+        !`${g.checkId} ${g.title} ${g.description} ${g.signature}`.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return { ...payload, groups };
+  }
+
   async getArtifactFilePath(runId: string, artifactId: string): Promise<string | null> {
     const run = await this.repository.getRun(runId);
     if (!run) {
@@ -1306,6 +1409,12 @@ export class RunService {
       const resp = await this.repository.getResponsiveReport(runId);
       if (resp) {
         hasArtifact = resp.cells.some((c) => c.screenshotArtifactId === artifactId);
+      }
+    }
+    if (!hasArtifact && (run.crossBrowserSummary?.screenshotsCaptured ?? 0) > 0) {
+      const xb = await this.repository.getCrossBrowserReport(runId);
+      if (xb) {
+        hasArtifact = xb.cells.some((c) => c.screenshotArtifactId === artifactId);
       }
     }
     if (!hasArtifact) {

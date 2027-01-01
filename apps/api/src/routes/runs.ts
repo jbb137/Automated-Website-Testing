@@ -31,6 +31,7 @@ export function createRunsRouter(runService: RunService): Router {
         parsed.accessibility,
         parsed.responsive,
         parsed.scanPlan,
+        parsed.crossBrowser,
       );
       res.status(202).json(run);
       return;
@@ -43,6 +44,7 @@ export function createRunsRouter(runService: RunService): Router {
           parsed.accessibility,
           parsed.responsive,
           parsed.scanPlan,
+          parsed.crossBrowser,
         );
         res.status(202).json(run);
         return;
@@ -54,6 +56,7 @@ export function createRunsRouter(runService: RunService): Router {
         parsed.accessibility,
         parsed.responsive,
         parsed.scanPlan,
+        parsed.crossBrowser,
       );
       res.status(202).json(run);
       return;
@@ -61,7 +64,14 @@ export function createRunsRouter(runService: RunService): Router {
     const accessibility = 'accessibility' in parsed ? parsed.accessibility : undefined;
     const responsive = 'responsive' in parsed ? parsed.responsive : undefined;
     const scanPlan = 'scanPlan' in parsed ? parsed.scanPlan : undefined;
-    const run = await runService.startDemoRun(parsed.targetId, accessibility, responsive, scanPlan);
+    const crossBrowser = 'crossBrowser' in parsed ? parsed.crossBrowser : undefined;
+    const run = await runService.startDemoRun(
+      parsed.targetId,
+      accessibility,
+      responsive,
+      scanPlan,
+      crossBrowser,
+    );
     res.status(202).json(run);
   });
 
@@ -155,6 +165,27 @@ export function createRunsRouter(runService: RunService): Router {
         404,
         'RESPONSIVE_NOT_FOUND',
         `Responsive results were not found for run ${runId}.`,
+      );
+    }
+    res.status(200).json(payload);
+  });
+
+  router.get('/:runId/cross-browser', async (req, res) => {
+    const runId = parseUuidParam(req.params.runId, 'runId');
+    const payload = await runService.getCrossBrowserReport(runId, {
+      engine: typeof req.query.engine === 'string' ? req.query.engine : undefined,
+      severity: typeof req.query.severity === 'string' ? req.query.severity : undefined,
+      classification:
+        typeof req.query.classification === 'string' ? req.query.classification : undefined,
+      checkId: typeof req.query.checkId === 'string' ? req.query.checkId : undefined,
+      page: typeof req.query.page === 'string' ? req.query.page : undefined,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+    });
+    if (!payload) {
+      throw new HttpError(
+        404,
+        'CROSS_BROWSER_NOT_FOUND',
+        `Cross-browser results were not found for run ${runId}.`,
       );
     }
     res.status(200).json(payload);

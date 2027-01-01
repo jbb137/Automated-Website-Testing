@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  ALL_BROWSER_ENGINES,
+  BrowserEngineIdSchema,
+  type CrossBrowserConfig,
+} from './cross-browser.js';
+import {
   DEFAULT_RESPONSIVE_PROFILE_IDS,
   RESPONSIVE_MAX_PROFILES,
   ResponsivePresetIdSchema,
@@ -32,6 +37,7 @@ export const ExecutionStageSchema = z.enum([
   'accessibility',
   'link_checking',
   'responsive',
+  'cross_browser',
   'aggregating',
   'completed',
 ]);
@@ -79,6 +85,7 @@ export const ScanPlanRequestSchema = z
     strategy: ScanStrategyIdSchema.default('balanced'),
     accessibilityCoverage: ModuleCoverageConfigSchema.optional(),
     responsiveCoverage: ModuleCoverageConfigSchema.optional(),
+    crossBrowserCoverage: ModuleCoverageConfigSchema.optional(),
     budgetOverride: BudgetOverrideSchema.optional(),
     prioritizeSecondaryBudget: z.boolean().default(true),
   })
@@ -102,9 +109,12 @@ export interface ScanStrategyDefaults {
   responsiveDefaultEnabled: boolean;
   responsiveProfiles: ResponsivePresetId[];
   responsiveCoverage: ModuleCoverageConfig;
+  crossBrowserDefaultEnabled: boolean;
+  crossBrowserCoverage: ModuleCoverageConfig;
   /** Fraction of global request budget reserved (when enabled) as planning allowance. */
   linkReserveFraction: number;
   responsiveReserveFraction: number;
+  crossBrowserReserveFraction: number;
 }
 
 export const SCAN_STRATEGY_DEFAULTS: Readonly<Record<ScanStrategyId, ScanStrategyDefaults>> = {
@@ -126,8 +136,11 @@ export const SCAN_STRATEGY_DEFAULTS: Readonly<Record<ScanStrategyId, ScanStrateg
     responsiveDefaultEnabled: false,
     responsiveProfiles: ['desktop', 'mobile'],
     responsiveCoverage: { mode: 'representative', maxSelectedPages: 3, selectedUrls: [] },
+    crossBrowserDefaultEnabled: false,
+    crossBrowserCoverage: { mode: 'representative', maxSelectedPages: 3, selectedUrls: [] },
     linkReserveFraction: 0.1,
     responsiveReserveFraction: 0.25,
+    crossBrowserReserveFraction: 0.25,
   },
   balanced: {
     id: 'balanced',
@@ -147,8 +160,11 @@ export const SCAN_STRATEGY_DEFAULTS: Readonly<Record<ScanStrategyId, ScanStrateg
     responsiveDefaultEnabled: true,
     responsiveProfiles: [...DEFAULT_RESPONSIVE_PROFILE_IDS],
     responsiveCoverage: { mode: 'representative', maxSelectedPages: 5, selectedUrls: [] },
+    crossBrowserDefaultEnabled: false,
+    crossBrowserCoverage: { mode: 'representative', maxSelectedPages: 5, selectedUrls: [] },
     linkReserveFraction: 0.1,
     responsiveReserveFraction: 0.28,
+    crossBrowserReserveFraction: 0.28,
   },
   comprehensive: {
     id: 'comprehensive',
@@ -168,8 +184,11 @@ export const SCAN_STRATEGY_DEFAULTS: Readonly<Record<ScanStrategyId, ScanStrateg
     responsiveDefaultEnabled: true,
     responsiveProfiles: [...DEFAULT_RESPONSIVE_PROFILE_IDS],
     responsiveCoverage: { mode: 'all_eligible', maxSelectedPages: 50, selectedUrls: [] },
+    crossBrowserDefaultEnabled: false,
+    crossBrowserCoverage: { mode: 'all_eligible', maxSelectedPages: 50, selectedUrls: [] },
     linkReserveFraction: 0.08,
     responsiveReserveFraction: 0.45,
+    crossBrowserReserveFraction: 0.4,
   },
   custom: {
     id: 'custom',
@@ -188,8 +207,11 @@ export const SCAN_STRATEGY_DEFAULTS: Readonly<Record<ScanStrategyId, ScanStrateg
     responsiveDefaultEnabled: false,
     responsiveProfiles: [...DEFAULT_RESPONSIVE_PROFILE_IDS],
     responsiveCoverage: { mode: 'representative', maxSelectedPages: 5, selectedUrls: [] },
+    crossBrowserDefaultEnabled: false,
+    crossBrowserCoverage: { mode: 'representative', maxSelectedPages: 5, selectedUrls: [] },
     linkReserveFraction: 0.1,
     responsiveReserveFraction: 0.25,
+    crossBrowserReserveFraction: 0.25,
   },
 };
 
@@ -252,6 +274,7 @@ export const BudgetReservationSchema = z.object({
   primaryDiscoveryAllowance: z.number().int().nonnegative(),
   linkCheckingReserve: z.number().int().nonnegative(),
   responsiveReserve: z.number().int().nonnegative(),
+  crossBrowserReserve: z.number().int().nonnegative().default(0),
   redistributionPolicy: z
     .string()
     .default(
@@ -261,7 +284,7 @@ export const BudgetReservationSchema = z.object({
 export type BudgetReservation = z.infer<typeof BudgetReservationSchema>;
 
 export const ModuleCoverageSummarySchema = z.object({
-  moduleId: z.enum(['core', 'accessibility', 'links', 'responsive']),
+  moduleId: z.enum(['core', 'accessibility', 'links', 'responsive', 'cross_browser']),
   enabled: z.boolean(),
   coverageMode: ModuleCoverageModeSchema.default('all_eligible'),
   discovered: z.number().int().nonnegative().default(0),
@@ -292,6 +315,14 @@ export const ResolvedScanPlanSchema = z.object({
   responsiveProfileIds: z.array(ResponsivePresetIdSchema.or(z.literal('custom'))).default([]),
   responsiveProfileCount: z.number().int().min(0).max(RESPONSIVE_MAX_PROFILES).default(0),
   responsiveCaptureScreenshots: z.boolean().default(true),
+  crossBrowserEnabled: z.boolean().default(false),
+  crossBrowserCoverage: ModuleCoverageConfigSchema.default({
+    mode: 'representative',
+    maxSelectedPages: 5,
+    selectedUrls: [],
+  }),
+  crossBrowserEngines: z.array(BrowserEngineIdSchema).default([...ALL_BROWSER_ENGINES]),
+  crossBrowserCaptureScreenshots: z.boolean().default(true),
   maxRequests: z.number().int().positive(),
   maxTransferBytes: z.number().int().positive(),
   maxCrawlDurationMs: z.number().int().positive(),
@@ -337,6 +368,11 @@ export const WorkloadEstimateSchema = z.object({
   maxResponsiveCombinations: z.number().int().nonnegative(),
   estimatedPrimaryDesktopReused: z.number().int().nonnegative(),
   estimatedSecondaryNavigations: z.number().int().nonnegative(),
+  plannedCrossBrowserPagesMax: z.number().int().nonnegative().default(0),
+  crossBrowserEngineCount: z.number().int().nonnegative().default(0),
+  maxCrossBrowserCombinations: z.number().int().nonnegative().default(0),
+  estimatedCrossBrowserReusedChromium: z.number().int().nonnegative().default(0),
+  estimatedCrossBrowserSecondaryNavs: z.number().int().nonnegative().default(0),
   estimatedTotalScreenshotsMax: z.number().int().nonnegative(),
   configuredMaxRequests: z.number().int().positive(),
   configuredMaxTransferBytes: z.number().int().positive(),
@@ -374,6 +410,8 @@ export function estimateScanWorkload(input: {
     'enabled' | 'profiles' | 'customViewport' | 'captureScreenshots'
   >;
   responsiveCoverage?: Partial<ModuleCoverageConfig>;
+  crossBrowser?: Pick<CrossBrowserConfig, 'enabled' | 'engines' | 'captureScreenshots'>;
+  crossBrowserCoverage?: Partial<ModuleCoverageConfig>;
   maxRequests: number;
   maxTransferBytes: number;
   maxCrawlDurationMs: number;
@@ -411,11 +449,27 @@ export function estimateScanWorkload(input: {
   const maxRespCombos = respPagesMax * profileCount;
   const reusedPrimary = hasExactDesktop ? respPagesMax : 0;
   const secondaryNavs = Math.max(0, maxRespCombos - reusedPrimary);
-  const totalRendersMax = maxPages + secondaryNavs;
+
+  const xbEnabled = Boolean(input.crossBrowser?.enabled);
+  const xbEngines = xbEnabled ? (input.crossBrowser?.engines ?? []) : [];
+  const xbMode = input.crossBrowserCoverage?.mode ?? 'representative';
+  const xbPagesMax = !xbEnabled
+    ? 0
+    : xbMode === 'all_eligible'
+      ? maxPages
+      : xbMode === 'representative'
+        ? Math.min(maxPages, input.crossBrowserCoverage?.maxSelectedPages ?? 5)
+        : Math.min(maxPages, Math.max(1, input.crossBrowserCoverage?.selectedUrls?.length ?? 1));
+  const maxXbCombos = xbPagesMax * xbEngines.length;
+  const xbReusedChromium = xbEnabled && xbEngines.includes('chromium') ? xbPagesMax : 0;
+  const xbSecondaryNavs = Math.max(0, maxXbCombos - xbReusedChromium);
+
+  const totalRendersMax = maxPages + secondaryNavs + xbSecondaryNavs;
   const linkOverhead = input.checkBrokenLinks ? maxPages * 2 : 0;
   const totalShotsMax =
     (input.captureScreenshots ? maxPages : 0) +
-    (respEnabled && input.responsive?.captureScreenshots ? secondaryNavs : 0);
+    (respEnabled && input.responsive?.captureScreenshots ? secondaryNavs : 0) +
+    (xbEnabled && input.crossBrowser?.captureScreenshots ? xbSecondaryNavs : 0);
 
   const rangeFor = (lowPer: number, highPer: number): [number, number] => [
     Math.round(totalRendersMax * lowPer + linkOverhead * 0.5),
@@ -501,6 +555,11 @@ export function estimateScanWorkload(input: {
     maxResponsiveCombinations: maxRespCombos,
     estimatedPrimaryDesktopReused: reusedPrimary,
     estimatedSecondaryNavigations: secondaryNavs,
+    plannedCrossBrowserPagesMax: xbPagesMax,
+    crossBrowserEngineCount: xbEngines.length,
+    maxCrossBrowserCombinations: maxXbCombos,
+    estimatedCrossBrowserReusedChromium: xbReusedChromium,
+    estimatedCrossBrowserSecondaryNavs: xbSecondaryNavs,
     estimatedTotalScreenshotsMax: totalShotsMax,
     configuredMaxRequests: input.maxRequests,
     configuredMaxTransferBytes: input.maxTransferBytes,
@@ -524,30 +583,41 @@ export function buildBudgetReservations(input: {
   globalMaxRequests: number;
   checkBrokenLinks: boolean;
   responsiveEnabled: boolean;
+  crossBrowserEnabled?: boolean;
   prioritizeSecondaryBudget: boolean;
 }): BudgetReservation {
   const g = input.globalMaxRequests;
-  if (!input.prioritizeSecondaryBudget || (!input.checkBrokenLinks && !input.responsiveEnabled)) {
+  if (
+    !input.prioritizeSecondaryBudget ||
+    (!input.checkBrokenLinks && !input.responsiveEnabled && !input.crossBrowserEnabled)
+  ) {
     return {
       globalMaxRequests: g,
       primaryDiscoveryAllowance: g,
       linkCheckingReserve: 0,
       responsiveReserve: 0,
+      crossBrowserReserve: 0,
       redistributionPolicy:
         'Sequential global pool without reserved allowances (authoritative global cap enforced).',
     };
   }
   const defaults = SCAN_STRATEGY_DEFAULTS[input.strategy];
-  const linkReserve = input.checkBrokenLinks ? Math.floor(g * defaults.linkReserveFraction) : 0;
-  const respReserve = input.responsiveEnabled
-    ? Math.floor(g * defaults.responsiveReserveFraction)
-    : 0;
-  const primaryAllowance = Math.max(Math.min(g, 10), g - linkReserve - respReserve);
+  const rawLink = input.checkBrokenLinks ? defaults.linkReserveFraction : 0;
+  const rawResp = input.responsiveEnabled ? defaults.responsiveReserveFraction : 0;
+  const rawXb = input.crossBrowserEnabled ? defaults.crossBrowserReserveFraction : 0;
+  // Cap combined secondary reservations at 65% so primary discovery always retains meaningful headroom.
+  const totalRaw = rawLink + rawResp + rawXb;
+  const scale = totalRaw > 0.65 ? 0.65 / totalRaw : 1;
+  const linkReserve = Math.floor(g * rawLink * scale);
+  const respReserve = Math.floor(g * rawResp * scale);
+  const xbReserve = Math.floor(g * rawXb * scale);
+  const primaryAllowance = Math.max(Math.min(g, 10), g - linkReserve - respReserve - xbReserve);
   return {
     globalMaxRequests: g,
     primaryDiscoveryAllowance: primaryAllowance,
     linkCheckingReserve: linkReserve,
     responsiveReserve: respReserve,
+    crossBrowserReserve: xbReserve,
     redistributionPolicy:
       'Unused planning allowances automatically redistribute to subsequent stages inside the authoritative global budget.',
   };

@@ -1,9 +1,11 @@
 import {
   AccessibilityRunPayloadSchema,
   ApiErrorResponseSchema,
+  BrowsersResponseSchema,
   CrawlGroupsPayloadSchema,
   CrawlLinksPayloadSchema,
   CrawlPageRecordSchema,
+  CrossBrowserRunPayloadSchema,
   HealthResponseSchema,
   ResponsiveRunPayloadSchema,
   RunListResponseSchema,
@@ -11,10 +13,13 @@ import {
   TargetsResponseSchema,
   type AccessibilityConfig,
   type AccessibilityRunPayload,
+  type BrowsersResponse,
   type CrawlConfig,
   type CrawlGroupsPayload,
   type CrawlLinksPayload,
   type CrawlPageRecord,
+  type CrossBrowserConfig,
+  type CrossBrowserRunPayload,
   type DemoTarget,
   type DemoTargetId,
   type HealthResponse,
@@ -93,6 +98,10 @@ export async function fetchHealth(): Promise<HealthResponse> {
   return requestJson('/api/health', HealthResponseSchema);
 }
 
+export async function fetchBrowsers(probe = false): Promise<BrowsersResponse> {
+  return requestJson(`/api/browsers${probe ? '?probe=true' : ''}`, BrowsersResponseSchema);
+}
+
 export async function fetchTargets(): Promise<DemoTarget[]> {
   const data = await requestJson('/api/targets', TargetsResponseSchema);
   return data.targets;
@@ -111,6 +120,7 @@ export async function createDemoRun(
   targetId: DemoTargetId,
   accessibility?: AccessibilityConfig,
   responsive?: ResponsiveConfig,
+  crossBrowser?: CrossBrowserConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -119,6 +129,7 @@ export async function createDemoRun(
       targetId,
       ...(accessibility ? { accessibility } : {}),
       ...(responsive ? { responsive } : {}),
+      ...(crossBrowser ? { crossBrowser } : {}),
     }),
   });
 }
@@ -128,6 +139,7 @@ export async function createExternalUrlRun(
   authorized: true,
   accessibility?: AccessibilityConfig,
   responsive?: ResponsiveConfig,
+  crossBrowser?: CrossBrowserConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -137,6 +149,7 @@ export async function createExternalUrlRun(
       authorized,
       ...(accessibility ? { accessibility } : {}),
       ...(responsive ? { responsive } : {}),
+      ...(crossBrowser ? { crossBrowser } : {}),
     }),
   });
 }
@@ -148,6 +161,7 @@ export async function createCrawlExternalRun(
   accessibility?: AccessibilityConfig,
   responsive?: ResponsiveConfig,
   scanPlan?: ScanPlanRequest,
+  crossBrowser?: CrossBrowserConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -159,6 +173,7 @@ export async function createCrawlExternalRun(
       ...(accessibility ? { accessibility } : {}),
       ...(responsive ? { responsive } : {}),
       ...(scanPlan ? { scanPlan } : {}),
+      ...(crossBrowser ? { crossBrowser } : {}),
     }),
   });
 }
@@ -169,6 +184,7 @@ export async function createCrawlFixtureRun(
   accessibility?: AccessibilityConfig,
   responsive?: ResponsiveConfig,
   scanPlan?: ScanPlanRequest,
+  crossBrowser?: CrossBrowserConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -179,8 +195,36 @@ export async function createCrawlFixtureRun(
       ...(accessibility ? { accessibility } : {}),
       ...(responsive ? { responsive } : {}),
       ...(scanPlan ? { scanPlan } : {}),
+      ...(crossBrowser ? { crossBrowser } : {}),
     }),
   });
+}
+
+export async function fetchCrossBrowserReport(
+  runId: string,
+  filters: {
+    engine?: string;
+    severity?: string;
+    classification?: string;
+    checkId?: string;
+    page?: string;
+    q?: string;
+  } = {},
+): Promise<CrossBrowserRunPayload> {
+  const params = new URLSearchParams();
+  if (filters.engine && filters.engine !== 'all') params.set('engine', filters.engine);
+  if (filters.severity && filters.severity !== 'all') params.set('severity', filters.severity);
+  if (filters.classification && filters.classification !== 'all') {
+    params.set('classification', filters.classification);
+  }
+  if (filters.checkId && filters.checkId !== 'all') params.set('checkId', filters.checkId);
+  if (filters.page && filters.page !== 'all') params.set('page', filters.page);
+  if (filters.q) params.set('q', filters.q);
+  const query = params.toString();
+  return requestJson(
+    `/api/runs/${encodeURIComponent(runId)}/cross-browser${query ? `?${query}` : ''}`,
+    CrossBrowserRunPayloadSchema,
+  );
 }
 
 export async function fetchResponsiveReport(

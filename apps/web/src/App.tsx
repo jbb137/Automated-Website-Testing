@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   defaultAccessibilityConfig,
+  defaultCrossBrowserConfig,
   defaultResponsiveConfig,
   type AccessibilityConfig,
+  type BrowserEngineAvailability,
   type CrawlConfig,
+  type CrossBrowserConfig,
   type DemoTarget,
   type DemoTargetId,
   type HealthResponse,
@@ -22,12 +25,14 @@ import {
   createCrawlFixtureRun,
   createDemoRun,
   createExternalUrlRun,
+  fetchBrowsers,
   fetchHealth,
   fetchRun,
   fetchRuns,
   fetchTargets,
 } from './lib/api.js';
 import { AccessibilityPage } from './pages/AccessibilityPage.js';
+import { CrossBrowserPage } from './pages/CrossBrowserPage.js';
 import { ResponsivePage } from './pages/ResponsivePage.js';
 import { RunHistory } from './pages/RunHistory.js';
 import { ScanWorkspace } from './pages/ScanWorkspace.js';
@@ -76,6 +81,10 @@ export function App() {
   const [responsiveConfig, setResponsiveConfig] = useState<ResponsiveConfig>(() =>
     defaultResponsiveConfig({ enabled: false }),
   );
+  const [crossBrowserConfig, setCrossBrowserConfig] = useState<CrossBrowserConfig>(() =>
+    defaultCrossBrowserConfig({ enabled: false }),
+  );
+  const [browserAvailability, setBrowserAvailability] = useState<BrowserEngineAvailability[]>([]);
   const [scanPlan, setScanPlan] = useState<ScanPlanRequest>({
     strategy: 'balanced',
     prioritizeSecondaryBudget: true,
@@ -148,6 +157,11 @@ export function App() {
 
       if (!cancelled) {
         await refreshHistory();
+        void fetchBrowsers(false)
+          .then((res) => {
+            if (!cancelled) setBrowserAvailability(res.browsers);
+          })
+          .catch(() => undefined);
       }
     };
 
@@ -219,10 +233,11 @@ export function App() {
       let created: RunRecord;
       const a11yOpt = accessibilityConfig.enabled ? accessibilityConfig : undefined;
       const respOpt = responsiveConfig.enabled ? responsiveConfig : undefined;
+      const xbOpt = crossBrowserConfig.enabled ? crossBrowserConfig : undefined;
       if (scanMode === 'demo') {
-        created = await createDemoRun(selectedTargetId, a11yOpt, respOpt);
+        created = await createDemoRun(selectedTargetId, a11yOpt, respOpt, xbOpt);
       } else if (scanMode === 'url') {
-        created = await createExternalUrlRun(externalUrl.trim(), true, a11yOpt, respOpt);
+        created = await createExternalUrlRun(externalUrl.trim(), true, a11yOpt, respOpt, xbOpt);
         setAuthorizationChecked(false);
       } else if (crawlSourceMode === 'fixture') {
         created = await createCrawlFixtureRun(
@@ -231,6 +246,7 @@ export function App() {
           a11yOpt,
           respOpt,
           scanPlan,
+          xbOpt,
         );
       } else {
         created = await createCrawlExternalRun(
@@ -240,6 +256,7 @@ export function App() {
           a11yOpt,
           respOpt,
           scanPlan,
+          xbOpt,
         );
         setAuthorizationChecked(false);
       }
@@ -350,6 +367,69 @@ export function App() {
     } catch (error: unknown) {
       setActionError(
         error instanceof Error ? error.message : 'Failed to start responsive crawl fixture.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleLaunchXbDemoFixture = async (targetId: DemoTargetId) => {
+    setActionError(null);
+    setConflictRunId(null);
+    setIsCancelling(false);
+    setIsSubmitting(true);
+    try {
+      const enabledXb: CrossBrowserConfig = { ...crossBrowserConfig, enabled: true };
+      const targetMeta = targets.find((t) => t.id === targetId);
+      const a11yOpt = targetMeta?.isAccessibilityFixture
+        ? { ...accessibilityConfig, enabled: true }
+        : undefined;
+      const respOpt = targetMeta?.isResponsiveFixture
+        ? { ...responsiveConfig, enabled: true }
+        : undefined;
+      setCrossBrowserConfig(enabledXb);
+      if (a11yOpt) setAccessibilityConfig(a11yOpt);
+      if (respOpt) setResponsiveConfig(respOpt);
+      setScanMode('demo');
+      setSelectedTargetId(targetId);
+      const created = await createDemoRun(targetId, a11yOpt, respOpt, enabledXb);
+      setActiveRun(created);
+      setActiveRoute('cross-browser');
+      void refreshHistory();
+    } catch (error: unknown) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to start cross-browser fixture scan.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleLaunchXbCrawlFixture = async (fixtureId: MultiPageFixtureId) => {
+    setActionError(null);
+    setConflictRunId(null);
+    setIsCancelling(false);
+    setIsSubmitting(true);
+    try {
+      const enabledXb: CrossBrowserConfig = { ...crossBrowserConfig, enabled: true };
+      setCrossBrowserConfig(enabledXb);
+      setScanMode('crawl');
+      setCrawlSourceMode('fixture');
+      setCrawlFixtureId(fixtureId);
+      const created = await createCrawlFixtureRun(
+        fixtureId,
+        crawlConfig,
+        undefined,
+        undefined,
+        scanPlan,
+        enabledXb,
+      );
+      setActiveRun(created);
+      setActiveRoute('cross-browser');
+      void refreshHistory();
+    } catch (error: unknown) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to start cross-browser crawl fixture.',
       );
     } finally {
       setIsSubmitting(false);
@@ -470,6 +550,9 @@ export function App() {
               onAccessibilityConfigChange={setAccessibilityConfig}
               responsiveConfig={responsiveConfig}
               onResponsiveConfigChange={setResponsiveConfig}
+              crossBrowserConfig={crossBrowserConfig}
+              onCrossBrowserConfigChange={setCrossBrowserConfig}
+              browserAvailability={browserAvailability}
               scanPlan={scanPlan}
               onScanPlanChange={setScanPlan}
               externalScanEnabled={health?.externalScanEnabled ?? false}
@@ -534,6 +617,32 @@ export function App() {
               }}
               onLaunchCrawlFixture={(id) => {
                 void handleLaunchRespCrawlFixture(id);
+              }}
+              onOpenRunById={(id) => {
+                void handleOpenRunById(id, true);
+              }}
+              onCancelScan={() => {
+                void handleCancelScan();
+              }}
+              onGoToNewScan={() => setActiveRoute('scan')}
+              isScanning={isScanning}
+              isSubmitting={isSubmitting}
+              isCancelling={isCancelling}
+              apiOnline={apiOnline}
+              demoSiteAvailable={health?.demoSiteAvailable ?? false}
+            />
+          ) : activeRoute === 'cross-browser' ? (
+            <CrossBrowserPage
+              targets={targets}
+              runs={runs}
+              activeRun={activeRun}
+              crossBrowserConfig={crossBrowserConfig}
+              onCrossBrowserConfigChange={setCrossBrowserConfig}
+              onLaunchDemoFixture={(id) => {
+                void handleLaunchXbDemoFixture(id);
+              }}
+              onLaunchCrawlFixture={(id) => {
+                void handleLaunchXbCrawlFixture(id);
               }}
               onOpenRunById={(id) => {
                 void handleOpenRunById(id, true);

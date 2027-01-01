@@ -27,6 +27,7 @@
     "benchmark:a11y": "npm run build:packages && tsx packages/engine/src/benchmark/a11y-cli.ts",
     "benchmark:responsive": "npm run build:packages && tsx packages/engine/src/benchmark/responsive-cli.ts",
     "benchmark:resources": "npm run build:packages && tsx packages/engine/src/benchmark/resources-cli.ts",
+    "benchmark:cross-browser": "npm run build:packages && tsx packages/engine/src/benchmark/cross-browser-cli.ts",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run test && npm run build",
     "playwright:install": "playwright install chromium",
     "hooks:install": "git config core.hooksPath .githooks"

@@ -196,6 +196,33 @@ export function buildResponsiveRunPayload(
     unattemptedCombinations += options.plannedCombinations - accounted;
   }
 
+  // Section 19 fix: count fully analyzed, partially analyzed, and unattempted PAGES directly
+  // per page instead of dividing completedCombinations by profilesSelected.length.
+  const expectedProfilesPerPage = Math.max(1, profilesSelected.length);
+  const perPageStats = new Map<string, { completed: number; attempted: number }>();
+  for (const b of bundles) {
+    const cur = perPageStats.get(b.cell.pageUrl) ?? { completed: 0, attempted: 0 };
+    if (b.cell.status !== 'unattempted' && b.cell.status !== 'skipped') {
+      cur.attempted += 1;
+    }
+    if (
+      b.cell.status === 'passed' ||
+      b.cell.status === 'issues_found' ||
+      b.cell.status === 'needs_verification'
+    ) {
+      cur.completed += 1;
+    }
+    perPageStats.set(b.cell.pageUrl, cur);
+  }
+  let fullyAnalyzedPages = 0;
+  let partiallyAnalyzedPages = 0;
+  let unattemptedPages = 0;
+  for (const st of perPageStats.values()) {
+    if (st.completed >= expectedProfilesPerPage) fullyAnalyzedPages += 1;
+    else if (st.attempted > 0) partiallyAnalyzedPages += 1;
+    else unattemptedPages += 1;
+  }
+
   const groups = Array.from(groupMap.values()).map(({ group, limitations }) => ({
     ...group,
     limitations: Array.from(limitations),
@@ -228,6 +255,9 @@ export function buildResponsiveRunPayload(
   summary.durationMs = options.durationMs;
   summary.uniquePagesDiscovered = options.uniquePagesDiscovered;
   summary.primaryPagesInspected = options.primaryPagesInspected;
+  summary.fullyAnalyzedPages = fullyAnalyzedPages;
+  summary.partiallyAnalyzedPages = partiallyAnalyzedPages;
+  summary.unattemptedPages = unattemptedPages;
   summary.plannedCombinations = options.plannedCombinations;
   summary.attemptedCombinations = attemptedCombinations;
   summary.completedCombinations = completedCombinations;

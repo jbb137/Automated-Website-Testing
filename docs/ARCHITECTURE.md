@@ -190,11 +190,20 @@ Instead of calling `route.fulfill({ response })` directly onto the original URL 
 - **Responsive diagnostic refinement (`packages/engine/src/responsive/checks.ts`):** Correlates `horizontal_overflow` with its matching primary `oversized_element` and inheriting descendant text blocks under `relatedObservations[]` (leaving independent media/containers separate) and skips provably same-destination composite card/stretched-link overlaps.
 - **API (`0.5.0-phase3b11`):** Accepts optional `scanPlan` on `POST /api/runs`, syncs strategy limits immediately on queued crawl records, persists `scanPlanRequested`, `moduleCoverageSummaries`, and `resourceAccounting` backward-compatibly (`null`/`[]` defaults on legacy records).
 
+## Phase 3B.2 Cross-Browser Compatibility Architecture (`packages/engine/src/cross-browser/`)
+
+- **Contracts (`packages/shared/src/cross-browser.ts`):** `BrowserEngineId` (`chromium | firefox | webkit`), `BrowserEngineAvailability`, `CrossBrowserConfig`, `CrossBrowserPageEngineCell`, `CrossBrowserFindingGroup`, `CrossBrowserSummary` (independent per-page `fullyAnalyzedPages` / `partiallyAnalyzedPages` / `unattemptedPages`), `CrossBrowserEngineMetrics` (honest `bytesTransferred: null` shared proxy attribution), and `CrossBrowserRunPayload`.
+- **Availability (`availability.ts`):** Checks local Playwright executable existence (with optional `probeLaunch: true` real launch probe, 60s cache, zero auto-downloads). Distinguishes `available`, `not_installed`, `launch_failed`, and `unsupported_host`.
+- **Comparison & grouping (`checks.ts`, `aggregate.ts`):** Extracts normalized observations from each engine's findings and desktop geometry, compares only completed cells, never labels single-engine errors as browser-specific, treats document-title differences as `informational`, ignores policy/budget-induced events, and groups cross-page signatures under SHA-256 `xb_<16hex>` IDs.
+- **Execution (`runner.ts`, `runner.ts` top-level, `crawler.ts`):** Reuses primary Chromium `1280×720 @1x` results/screenshots when matched; launches each secondary engine `Browser` once per run with fresh isolated `BrowserContext` per page (`en-US`, `America/New_York`, `light`, `ignoreHTTPSErrors: false`, `serviceWorkers: 'block'`, `acceptDownloads: false`) sharing `guard-proxy`, `CrawlBudget`, and screenshot storage cap.
+- **API (`0.6.0-phase3b2`):** Stores `cross-browser.json` atomically in `data/crawl-pages/<runId>/`, serves `GET /api/browsers` (`?probe=true`) and `GET /api/runs/:runId/cross-browser` (`engine`, `severity`, `classification`, `checkId`, `page`, `q`), and authorizes PNG artifacts in `getArtifactFilePath()`.
+
 ## API Endpoints
 
 - `GET /api/health` — Live server health, active run ID, `externalScanEnabled`, `siteCrawlEnabled`, and real demo fixture reachability probe.
-- `GET /api/targets` — Authorized single-page demo targets (`healthy-demo`, `faulty-demo`, Accessibility Fixtures A/B/D/E + `a11y-iframes-demo`, and Responsive Fixtures A/B/C/D/F).
-- `POST /api/runs` — Queue and execute `mode: 'demo'`, `mode: 'url'`, `mode: 'crawl'` (`url` + `authorized: true` or `fixtureId: 'multipage-demo' | 'a11y-multipage-demo' | 'responsive-multipage-demo'`), or legacy `{ targetId }`, with optional `accessibility` and `responsive` configs (`202 Accepted`, `400` invalid/rejected, `409` scan active).
+- `GET /api/browsers` — Local Playwright Chromium, Firefox, and WebKit availability (`?probe=true` for live launch verification; never auto-downloads).
+- `GET /api/targets` — Authorized single-page demo targets (`healthy-demo`, `faulty-demo`, Accessibility Fixtures A/B/D/E + `a11y-iframes-demo`, Responsive Fixtures A/B/C/D/F, and Cross-Browser Fixtures A–E).
+- `POST /api/runs` — Queue and execute `mode: 'demo'`, `mode: 'url'`, `mode: 'crawl'` (`url` + `authorized: true` or `fixtureId: 'multipage-demo' | 'a11y-multipage-demo' | 'responsive-multipage-demo' | 'heavy-multipage-demo' | 'xb-multipage-demo'`), or legacy `{ targetId }`, with optional `accessibility`, `responsive`, `crossBrowser`, and `scanPlan` configs (`202 Accepted`, `400` invalid/rejected, `409` scan active).
 - `POST /api/runs/:runId/cancel` — Abort the active run, trigger resource cleanup, preserve completed pages, and mark `executionStatus: 'cancelled'` (`siteOutcome: 'inconclusive'` if partial pages exist).
 - `GET /api/runs` — List persisted run summaries (newest first).
 - `GET /api/runs/:runId` — Fetch full run record.
@@ -203,6 +212,7 @@ Instead of calling `route.fulfill({ response })` directly onto the original URL 
 - `GET /api/runs/:runId/groups` — Fetch grouped diagnostic findings (optional filters).
 - `GET /api/runs/:runId/accessibility` — Fetch aggregated accessibility report, rule groups, page reports, passed/inapplicable rule IDs, and manual review checklist.
 - `GET /api/runs/:runId/responsive` — Fetch aggregated responsive layout report, page-profile matrix, overlay coordinates, and filtered viewport finding groups.
+- `GET /api/runs/:runId/cross-browser` — Fetch desktop cross-browser comparison report, engine availability/metrics, Page × Browser matrix, and filtered finding groups.
 - `GET /api/runs/:runId/artifacts/:artifactId` — Stream PNG screenshot (`image/png`, `X-Content-Type-Options: nosniff`).
 
 ## Future Database Migration Path

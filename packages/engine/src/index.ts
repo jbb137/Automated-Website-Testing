@@ -58,7 +58,10 @@ export {
 } from './security/guarded-fetch.js';
 export {
   attachBrowserSecurityGuards,
+  buildBrowserLaunchOptions,
   buildHardenedChromiumArgs,
+  buildHardenedFirefoxUserPrefs,
+  type BrowserGuardAccountingHooks,
   type BrowserGuardOptions,
   type BrowserGuardState,
   type TransportFailureEvent,
@@ -146,3 +149,25 @@ export {
   type ResponsiveScreenshotBudget,
   type RunSecondaryViewportInput,
 } from './responsive/index.js';
+export {
+  buildCrossBrowserFingerprint,
+  buildCrossBrowserRunPayload,
+  buildReusedChromiumCell,
+  clearBrowserAvailabilityCache,
+  collectCrossBrowserBaselineSnapshot,
+  compareCrossBrowserPageCells,
+  createEmptyEngineMetrics,
+  crossBrowserSummaryToModuleResult,
+  detectBrowserAvailability,
+  extractEngineObservations,
+  getPlaywrightBrowserType,
+  isExactDesktopBaselineMatch,
+  makeUnattemptedXbCell,
+  makeUnavailableXbCell,
+  normalizeXbErrorSignature,
+  runCrossBrowserEnginePage,
+  type CrossBrowserBaselineSnapshot,
+  type CrossBrowserComparisonFinding,
+  type RunCrossBrowserEnginePageInput,
+  type RunCrossBrowserEnginePageOutput,
+} from './cross-browser/index.js';

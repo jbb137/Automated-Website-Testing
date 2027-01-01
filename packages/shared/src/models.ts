@@ -26,6 +26,7 @@ import {
   RedirectHopSchema,
   SiteOutcomeSchema,
 } from './models-primitives.js';
+import { CrossBrowserConfigSchema, CrossBrowserSummarySchema } from './cross-browser.js';
 import { ResponsiveConfigSchema, ResponsiveSummarySchema } from './responsive.js';
 import {
   ModuleCoverageSummarySchema,
@@ -319,6 +320,8 @@ export const RunRecordSchema = z.object({
   accessibilitySummary: AccessibilitySummarySchema.nullable().default(null),
   responsiveConfig: ResponsiveConfigSchema.nullable().default(null),
   responsiveSummary: ResponsiveSummarySchema.nullable().default(null),
+  crossBrowserConfig: CrossBrowserConfigSchema.nullable().default(null),
+  crossBrowserSummary: CrossBrowserSummarySchema.nullable().default(null),
   overallOutcome: SiteOutcomeSchema.nullable().default(null),
   moduleOutcomes: UnifiedModuleOutcomesSchema.nullable().default(null),
   moduleResults: z.array(TestModuleResultSchema).default([]),
@@ -358,6 +361,7 @@ export const RunSummarySchema = z.object({
   brokenLinkOccurrences: z.number().int().nonnegative().default(0),
   accessibilitySummary: AccessibilitySummarySchema.nullable().default(null),
   responsiveSummary: ResponsiveSummarySchema.nullable().default(null),
+  crossBrowserSummary: CrossBrowserSummarySchema.nullable().default(null),
   overallOutcome: SiteOutcomeSchema.nullable().default(null),
   moduleOutcomes: UnifiedModuleOutcomesSchema.nullable().default(null),
   scanStrategy: ScanStrategyIdSchema.nullable().default(null),
@@ -375,6 +379,7 @@ export const DemoRunRequestSchema = z
     targetId: DemoTargetIdSchema,
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
+    crossBrowser: CrossBrowserConfigSchema.optional(),
     scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
@@ -386,6 +391,7 @@ export const ExternalUrlRunRequestSchema = z
     authorized: z.literal(true),
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
+    crossBrowser: CrossBrowserConfigSchema.optional(),
     scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
@@ -405,6 +411,7 @@ export const CrawlExternalRunRequestSchema = z
     }),
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
+    crossBrowser: CrossBrowserConfigSchema.optional(),
     scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
@@ -423,6 +430,7 @@ export const CrawlFixtureRunRequestSchema = z
     }),
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
+    crossBrowser: CrossBrowserConfigSchema.optional(),
     scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
@@ -547,6 +555,7 @@ export function toRunSummary(run: RunRecord): RunSummary {
     brokenLinkOccurrences: run.linkSummary?.brokenLinkOccurrences ?? 0,
     accessibilitySummary: run.accessibilitySummary ?? null,
     responsiveSummary: run.responsiveSummary ?? null,
+    crossBrowserSummary: run.crossBrowserSummary ?? null,
     overallOutcome: run.overallOutcome ?? run.siteOutcome,
     moduleOutcomes: run.moduleOutcomes ?? null,
     scanStrategy: run.scanPlanRequested?.strategy ?? null,

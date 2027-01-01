@@ -1,7 +1,7 @@
 # Project Status — SiteLens QA
 
 **Last Updated:** 2026-12-31  
-**Current Milestone:** Phase 3B.1.1 (Intelligent Scan Planning, Resource Management & Diagnostic Refinement) — **Complete (Awaiting Review)**
+**Current Milestone:** Phase 3B.2 (Cross-Browser Compatibility Analysis — Desktop Engines) — **Complete (Awaiting Review)**
 
 ## Completed Milestones
 
@@ -9,24 +9,27 @@
 - **Phase 2A–2D:** Committed & pushed (`2688a59` → `ba2a438` on `origin/main`).
 - **Phase 3A — Automated Accessibility Testing:** Committed & pushed (`c8a37ec` on `origin/main`).
 - **Phase 3B.1 — Responsive Testing & Multi-Viewport Analysis (Chromium):** Committed **locally** (`48c538d`, `SITELENS_SKIP_AUTO_PUSH='1'`).
-- **Phase 3B.1.1 — Intelligent Scan Planning, Resource Management & Diagnostic Refinement (Uncommitted, Awaiting Review):**
-  - **Root-cause fixes:** Fixed stale pre-responsive `syncProgressStats(true)` / `inspectionCoverage` / `terminationReason` finalization in `crawler.ts` (eliminating `"Configured Checks Completed"` while `Responsive: Partial` / `Overall: Inconclusive`), synced `requestsUsed` & `bytesTransferred` post-responsive, synced live initial `crawlLimits` in `run-service.ts`, and moved DNS/scope validation before `tryConsumeBudgetRequest()` in `browser-guard.ts`.
-  - **Structured accounting (`ResourceAccounting`):** Separates `topLevelNavigationAttempts`, `routedRequestAttempts`, `browserAllowedRequests`, `browserBlockedBeforeSend`, `guardedFetchAttempts`, `observedHttpResponses`, `redirectHopsFollowed`, `proxyConnectionsAccepted/Blocked` (with explicit TLS tunnel visibility note), `budgetUnitsConsumed`, `bytesTransferred/Forwarded`, and `screenshotBytesStored`.
-  - **Unified Scan Plan (`packages/shared/src/scan-plan.ts`, `packages/engine/src/crawl/scan-planner.ts`):** `Quick` (`400` req), `Balanced` (`1,200` req, recommended default), `Comprehensive` (`3,000` req, never silently samples), and `Custom` strategies; per-module coverage (`all_eligible`, `representative`, `explicit_urls`); deterministic planning reservations with automatic unused-allowance redistribution; pre-scan bounded workload estimator with warnings & one-click actions; finite server hard caps (`50` pages / `4,000` req / `200 MB` / `900s` / `75 MB` screenshots).
-  - **Diagnostic refinement:** Correlates `horizontal_overflow` with matching primary `oversized_element` and inheriting descendant text blocks under `relatedObservations[]` (Fixture B mobile confirmed groups cleanly reduced `3 → 1`), and excludes provable same-destination composite card/stretched-link patterns from noisy `potential_overlap` reporting (`/heavy/` `verifyGroups=0`, while Fixture B real overlapping text cards remain detected).
-  - **Heavy local fixture & benchmark:** Added `/heavy/` 8-page local fixture (`fixtures/demo-site/src/heavy.ts`, `~59` local subresources/render) and `npm run benchmark:resources` (`11/11` passed; 8-page Comprehensive completes all 3 modules & `24/24` combos in `1,419/3,000` units).
-  - **Dashboard & API (`0.5.0-phase3b11`):** Strategy cards, expandable Advanced Planning & Budget Overrides, live Execution Stage stepper & budget meter, `ScanPlanPanel` (Plan vs. Actual coverage & Resource Accounting), `Correlated Supporting Observations` in `ResponsiveResultsView`, Run History strategy pills & request counts, and fixed 3 WCAG 2.2 AA self-audit findings (`target-size`, `color-contrast`, `scrollable-region-focusable`).
-  - **Validation:** `99/99` Vitest tests (`14/14` files), `1/1` E2E, `14/14` Phase 2D benchmark, `19/19` Phase 3A `benchmark:a11y`, `21/21` Phase 3B.1 `benchmark:responsive`, `11/11` Phase 3B.1.1 `benchmark:resources`. All `data/runs/` files remain untouched. Zero new npm dependencies (`$0.00` spent).
+- **Phase 3B.1.1 — Intelligent Scan Planning, Resource Management & Diagnostic Refinement:** Committed **locally** (`6265e2e`, `SITELENS_SKIP_AUTO_PUSH='1'`).
+- **Phase 3B.2 — Cross-Browser Compatibility Analysis (Uncommitted, Awaiting Review):**
+  - **Genuine multi-engine desktop testing (`packages/shared/src/cross-browser.ts`, `packages/engine/src/cross-browser/`):** Runs real Playwright-managed **Chromium (`161.0.8219.4`)**, **Firefox (`162.0.1`)**, and **WebKit (`27.2`)** at `1280×720 @1x` (`en-US`, `America/New_York`, `light`). Reuses primary Chromium baseline results and screenshots with zero extra navigations; launches each secondary engine `Browser` once per run with fresh isolated `BrowserContext` per page inside the shared `guard-proxy`, `CrawlBudget`, and screenshot storage cap.
+  - **Browser availability (`GET /api/browsers`):** Detects local installed/launchable binaries (`available` / `not_installed` / `launch_failed` / `unsupported_host`, 60s cache, never auto-downloads during scans, never substitutes Chromium). Unavailable engines produce `partial`/`unavailable` cells (`outcome: 'none'`), never website defects.
+  - **Cross-engine safety & diagnostic bug fixes uncovered by testing:**
+    - Removed `'dom.serviceWorkers.enabled': false` from `buildHardenedFirefoxUserPrefs()` (empirically proved it disabled `context.route()`/`page.route()` in Playwright Firefox 162; service workers stay blocked via `newContext({ serviceWorkers: 'block' })`).
+    - Stamped unforgeable per-run `X-SiteLens-Proxy-Auth` token on `guard-proxy.ts` `407` challenges so Firefox's initial Basic-auth handshake is never reported as a website defect.
+    - Deduplicated WebKit's secondary `"Load request cancelled"` abort when an HTTP `>= 400` response was already recorded for the exact same URL.
+  - **Phase 3B.1.1 follow-ups fixed:** Replaced `Math.floor(completedCombinations / profiles.length)` in `crawler.ts` with true per-page `fullyAnalyzedPages`/`partiallyAnalyzedPages`/`unattemptedPages` from `responsive/aggregate.ts`, and replaced hardcoded `"25 MB cap"` in `ScanLauncher.tsx` with dynamic `effectiveMaxScreenshotBytes`.
+  - **Controlled Fixtures A–F & benchmark:** Added `/xb/healthy`, `/xb/js-fault` (Firefox-only TypeError), `/xb/resource-fault` (WebKit-only HTTP 404 CSS), `/xb/legit-diff` (native controls), `/xb/mixed` (4-module combined), `/xb/multipage/` (5-page crawl with shared Firefox JS fault + WebKit 404 CSS), and `npm run benchmark:cross-browser` (`17/17` passed).
+  - **API (`0.6.0-phase3b2`) & Dashboard:** Added `GET /api/browsers`, `GET /api/runs/:runId/cross-browser`, `cross-browser.json` atomic persistence, active **Cross-Browser** sidebar route (`CrossBrowserPage.tsx`), `CrossBrowserResultsView.tsx` (Findings, Side-by-Side Comparison + lightbox, Page × Browser Matrix, Engine Availability & Metrics), opt-in launcher toggle (default off) + workload estimator XB rows, `XB` / `No XB` Run History badges, and fixed `1` `axe-core` `label-content-name-mismatch` violation (`0` violations across `8` audited views, `0` console errors).
+  - **Validation:** `106/106` Vitest tests (`15/15` files), `1/1` E2E, `14/14` Phase 2D benchmark, `19/19` Phase 3A `benchmark:a11y`, `21/21` Phase 3B.1 `benchmark:responsive`, `11/11` Phase 3B.1.1 `benchmark:resources`, `17/17` Phase 3B.2 `benchmark:cross-browser`. `data/runs/` (`88` JSON files) untouched. Zero new npm dependencies (`$0.00` spent).
 
 ## Known Limitations
 
-- Exhaustive multi-module inspection is still bounded by finite budgets; very large or ultra-heavy public sites should use `Balanced` representative sampling or `Custom` scope.
-- Fresh isolated `BrowserContext` per secondary viewport profile intentionally avoids cross-context HTTP caching (preserving viewport/initial-load authenticity at higher request counts).
-- Proxy connection counts include encrypted HTTPS `CONNECT` tunnels — inner HTTPS HTTP requests are visible only at the browser routing layer.
-- Chromium viewport/mobile emulation does **not** establish compatibility with physical iPhones, Android devices, Safari, Firefox, or real touchscreens (Phase 3B.2 adds Firefox/WebKit).
-- Automated accessibility rules never certify full WCAG compliance; inherited Phase 2B–2D limits remain.
+- Desktop-only (`1280×720 @1x`) cross-browser checks in Phase 3B.2 — does **not** establish compatibility with physical iPhones/iPads, Android devices, installed Safari, or all branded Chrome/Edge/Firefox releases.
+- Transfer bytes are tracked at the shared `guard-proxy` tunnel layer; per-engine byte attribution is honestly reported as `"Shared proxy"` rather than estimated.
+- Primary Chromium reuses core crawl inspections; its per-engine allowed/HTTP response counts are reported as `"Shared"` inside the global `ResourceAccounting` panel.
+- Exhaustive multi-module inspection remains bounded by finite budgets (`50` pages / `4,000` req / `200 MB` / `900s` / `75 MB` shots); automated accessibility rules never certify full WCAG compliance.
 
 ## Next Steps (Awaiting User Approval)
 
-1. Review `phase_3b11_walkthrough.md` and restart `npm run dev` to verify `v0.5.0-phase3b11` manually.
-2. Approve local commit / GitHub push for Phases 3B.1 (`48c538d`) and 3B.1.1 before planning Phase 3B.2 (Firefox & WebKit cross-browser testing).
+1. Review `phase_3b2_walkthrough.md` and restart `npm run dev` to verify `v0.6.0-phase3b2` manually.
+2. Approve local commit / GitHub push for Phases 3B.1 (`48c538d`), 3B.1.1 (`6265e2e`), and 3B.2 before planning the next phase (SQLite persistence, saved projects, or performance audits).

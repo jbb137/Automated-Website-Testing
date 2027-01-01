@@ -13,6 +13,7 @@ const STAGES: Array<{ id: ExecutionStage; label: string }> = [
   { id: 'primary_discovery', label: 'Discovery & A11y' },
   { id: 'link_checking', label: 'Link Check' },
   { id: 'responsive', label: 'Responsive' },
+  { id: 'cross_browser', label: 'Cross-Browser' },
   { id: 'aggregating', label: 'Aggregate' },
 ];
 
@@ -67,6 +68,11 @@ export function CrawlProgressPanel({ progress, limits, currentStep }: CrawlProgr
             {progress.activeViewportLabel}
           </li>
         )}
+        {progress.activeEngine && (
+          <li className="rounded-full bg-teal-50 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-teal-900 ring-1 ring-teal-200 capitalize">
+            Engine: {progress.activeEngine}
+          </li>
+        )}
       </ol>
 
       {progress.currentPageUrl && (
@@ -94,6 +100,12 @@ export function CrawlProgressPanel({ progress, limits, currentStep }: CrawlProgr
               : '0'
           }
         />
+        {(progress.crossBrowserPlanned ?? 0) > 0 && (
+          <Metric
+            label="Cross-Browser"
+            value={`${progress.crossBrowserCompleted ?? 0} / ${progress.crossBrowserPlanned}`}
+          />
+        )}
         <Metric
           label="Links Checked"
           value={

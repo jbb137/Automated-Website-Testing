@@ -16,18 +16,24 @@ import {
   CRAWL_PRESET_LIMITS,
   EXCLUDED_PATH_MAX_COUNT,
   ExcludedPathSchema,
+  ALL_BROWSER_ENGINES,
+  CROSS_BROWSER_ENGINE_META,
   HEAVY_MULTI_PAGE_DEMO_TARGET,
   MULTI_PAGE_DEMO_TARGET,
   RESPONSIVE_MULTI_PAGE_DEMO_TARGET,
   RESPONSIVE_PRESETS,
   SCAN_STRATEGY_DEFAULTS,
   SERVER_BUDGET_HARD_LIMITS,
+  XB_MULTI_PAGE_DEMO_TARGET,
   estimateScanWorkload,
   validateExternalUrlSyntax,
   type AccessibilityConfig,
   type AccessibilityProfile,
+  type BrowserEngineAvailability,
+  type BrowserEngineId,
   type CrawlConfig,
   type CrawlPreset,
+  type CrossBrowserConfig,
   type DemoTarget,
   type DemoTargetId,
   type ModuleCoverageMode,
@@ -62,6 +68,9 @@ interface ScanLauncherProps {
   onAccessibilityConfigChange: (config: AccessibilityConfig) => void;
   responsiveConfig: ResponsiveConfig;
   onResponsiveConfigChange: (config: ResponsiveConfig) => void;
+  crossBrowserConfig: CrossBrowserConfig;
+  onCrossBrowserConfigChange: (config: CrossBrowserConfig) => void;
+  browserAvailability: BrowserEngineAvailability[];
   scanPlan: ScanPlanRequest;
   onScanPlanChange: (plan: ScanPlanRequest) => void;
   externalScanEnabled: boolean;
@@ -99,6 +108,9 @@ export function ScanLauncher({
   onAccessibilityConfigChange,
   responsiveConfig,
   onResponsiveConfigChange,
+  crossBrowserConfig,
+  onCrossBrowserConfigChange,
+  browserAvailability,
   scanPlan,
   onScanPlanChange,
   externalScanEnabled,
@@ -153,6 +165,7 @@ export function ScanLauncher({
   );
   const a11yCov = scanPlan.accessibilityCoverage ?? strategyDefaults.accessibilityCoverage;
   const respCov = scanPlan.responsiveCoverage ?? strategyDefaults.responsiveCoverage;
+  const xbCov = scanPlan.crossBrowserCoverage ?? strategyDefaults.crossBrowserCoverage;
   const workload = estimateScanWorkload({
     strategy: scanPlan.strategy,
     maxPrimaryPages: crawlConfig.maxPages,
@@ -162,6 +175,8 @@ export function ScanLauncher({
     accessibilityCoverage: a11yCov,
     responsive: responsiveConfig,
     responsiveCoverage: respCov,
+    crossBrowser: crossBrowserConfig,
+    crossBrowserCoverage: xbCov,
     maxRequests: effectiveMaxRequests,
     maxTransferBytes: effectiveMaxTransferBytes,
     maxCrawlDurationMs: effectiveMaxDurationMs,
@@ -180,6 +195,7 @@ export function ScanLauncher({
       strategy: nextStrategy,
       accessibilityCoverage: { ...def.accessibilityCoverage },
       responsiveCoverage: { ...def.responsiveCoverage },
+      crossBrowserCoverage: { ...def.crossBrowserCoverage },
       prioritizeSecondaryBudget: nextStrategy !== 'comprehensive',
     });
     if (nextStrategy !== 'custom') {
@@ -343,7 +359,10 @@ export function ScanLauncher({
             aria-label="Demonstration target"
           >
             {targets
-              .filter((t) => !t.isAccessibilityFixture && !t.isResponsiveFixture)
+              .filter(
+                (t) =>
+                  !t.isAccessibilityFixture && !t.isResponsiveFixture && !t.isCrossBrowserFixture,
+              )
               .map((target) => {
                 const selected = target.id === selectedTargetId;
                 const isHealthy = target.expectedOutcome === 'passed';
@@ -467,7 +486,7 @@ export function ScanLauncher({
               </div>
             </div>
           )}
-          {targets.some((t) => t.isResponsiveFixture) && (
+          {targets.some((t) => t.isResponsiveFixture && !t.isCrossBrowserFixture) && (
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                 <MonitorSmartphone className="h-3.5 w-3.5 text-teal-700" />
@@ -479,7 +498,7 @@ export function ScanLauncher({
                 aria-label="Responsive demonstration target"
               >
                 {targets
-                  .filter((t) => t.isResponsiveFixture)
+                  .filter((t) => t.isResponsiveFixture && !t.isCrossBrowserFixture)
                   .map((target) => {
                     const selected = target.id === selectedTargetId;
                     const isHealthy = target.expectedOutcome === 'passed';
@@ -535,6 +554,91 @@ export function ScanLauncher({
                           {target.description}
                         </p>
                         <div className="mt-2 w-full truncate border-t border-slate-200/80 pt-1.5 font-mono text-[10px] text-slate-500">
+                          {urlPreview}
+                        </div>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+          {targets.some((t) => t.isCrossBrowserFixture) && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <Globe className="h-3.5 w-3.5 text-teal-700" />
+                <span>Cross-Browser Demo Fixtures (Phase 3B.2)</span>
+              </div>
+              <div
+                className="grid gap-3 md:grid-cols-2"
+                role="radiogroup"
+                aria-label="Cross-browser demonstration target"
+              >
+                {targets
+                  .filter((t) => t.isCrossBrowserFixture)
+                  .map((target) => {
+                    const selected = target.id === selectedTargetId;
+                    const isHealthy = target.expectedOutcome === 'passed';
+                    const urlPreview = demoSiteOrigin
+                      ? `${demoSiteOrigin}${target.path}`
+                      : target.path;
+
+                    return (
+                      <button
+                        key={target.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          onSelectTarget(target.id);
+                          if (!crossBrowserConfig.enabled) {
+                            onCrossBrowserConfigChange({
+                              ...crossBrowserConfig,
+                              enabled: true,
+                            });
+                          }
+                          if (target.isAccessibilityFixture && !accessibilityConfig.enabled) {
+                            onAccessibilityConfigChange({
+                              ...accessibilityConfig,
+                              enabled: true,
+                            });
+                          }
+                          if (target.isResponsiveFixture && !responsiveConfig.enabled) {
+                            onResponsiveConfigChange({
+                              ...responsiveConfig,
+                              enabled: true,
+                            });
+                          }
+                        }}
+                        disabled={busy}
+                        className={`group flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
+                          selected
+                            ? 'border-teal-600 bg-teal-50/40 ring-1 ring-teal-600'
+                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                        } disabled:cursor-not-allowed disabled:opacity-75`}
+                      >
+                        <div className="mb-1.5 flex w-full items-center justify-between gap-2">
+                          <span className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                            {isHealthy ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                            )}
+                            {target.name}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ${
+                              isHealthy
+                                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                                : 'bg-amber-50 text-amber-800 ring-amber-200'
+                            }`}
+                          >
+                            {isHealthy ? 'Expected: Clean' : 'Intentional Faults'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-slate-600">
+                          {target.description}
+                        </p>
+                        <div className="mt-2 w-full truncate border-t border-slate-200/80 pt-1.5 font-mono text-[10px] text-slate-600">
                           {urlPreview}
                         </div>
                       </button>
@@ -649,7 +753,7 @@ export function ScanLauncher({
                   {externalScanLimits?.maxRequests ?? 150} requests ·{' '}
                   {externalScanLimits
                     ? `${Math.round(externalScanLimits.maxTransferBytes / (1024 * 1024))} MB`
-                    : '25 MB'}
+                    : `${Math.round(effectiveMaxTransferBytes / (1024 * 1024))} MB`}
                 </li>
               </ul>
             </div>
@@ -701,6 +805,7 @@ export function ScanLauncher({
                 A11Y_MULTI_PAGE_DEMO_TARGET,
                 RESPONSIVE_MULTI_PAGE_DEMO_TARGET,
                 HEAVY_MULTI_PAGE_DEMO_TARGET,
+                XB_MULTI_PAGE_DEMO_TARGET,
               ].map((fixture) => {
                 const selected = crawlFixtureId === fixture.id;
                 return (
@@ -721,6 +826,12 @@ export function ScanLauncher({
                       if (fixture.isResponsiveFixture && !responsiveConfig.enabled) {
                         onResponsiveConfigChange({
                           ...responsiveConfig,
+                          enabled: true,
+                        });
+                      }
+                      if (fixture.isCrossBrowserFixture && !crossBrowserConfig.enabled) {
+                        onCrossBrowserConfigChange({
+                          ...crossBrowserConfig,
                           enabled: true,
                         });
                       }
@@ -916,7 +1027,10 @@ export function ScanLauncher({
                   }
                   className="h-4 w-4 shrink-0 rounded border-slate-300 text-teal-700"
                 />
-                <span>Capture screenshots (25 MB cap)</span>
+                <span>
+                  Capture screenshots ({Math.round(effectiveMaxScreenshotBytes / (1024 * 1024))} MB
+                  cap)
+                </span>
               </label>
             </div>
           </div>
@@ -1098,6 +1212,59 @@ export function ScanLauncher({
                 )}
               </div>
 
+              <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                <div className="font-semibold text-slate-800">Cross-Browser Page Scope</div>
+                <select
+                  aria-label="Cross-browser coverage mode"
+                  value={xbCov.mode}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onScanPlanChange({
+                      ...scanPlan,
+                      strategy: 'custom',
+                      crossBrowserCoverage: {
+                        ...xbCov,
+                        mode: e.target.value as ModuleCoverageMode,
+                      },
+                    })
+                  }
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="all_eligible">All eligible pages</option>
+                  <option value="representative">Representative pages (deterministic)</option>
+                  <option value="explicit_urls">Explicit URLs (within scope)</option>
+                </select>
+                {xbCov.mode === 'representative' && (
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-slate-700">Max representative pages</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={SERVER_BUDGET_HARD_LIMITS.maxPages}
+                      value={xbCov.maxSelectedPages}
+                      disabled={busy}
+                      onChange={(e) =>
+                        onScanPlanChange({
+                          ...scanPlan,
+                          strategy: 'custom',
+                          crossBrowserCoverage: {
+                            ...xbCov,
+                            maxSelectedPages: Math.max(
+                              1,
+                              Math.min(
+                                SERVER_BUDGET_HARD_LIMITS.maxPages,
+                                Number(e.target.value) || 1,
+                              ),
+                            ),
+                          },
+                        })
+                      }
+                      className="w-20 rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+                    />
+                  </label>
+                )}
+              </div>
+
               <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
                 <span className="font-medium text-slate-800">
                   Max request units (50–{SERVER_BUDGET_HARD_LIMITS.maxRequests.toLocaleString()})
@@ -1156,8 +1323,11 @@ export function ScanLauncher({
                 Max {workload.maxPrimaryPages} primary · {workload.plannedAccessibilityPagesMax}{' '}
                 a11y · {workload.maxResponsiveCombinations} resp combos (
                 {workload.estimatedPrimaryDesktopReused} reused,{' '}
-                {workload.estimatedSecondaryNavigations} secondary navs) ·{' '}
-                {workload.estimatedTotalScreenshotsMax} shots
+                {workload.estimatedSecondaryNavigations} secondary navs)
+                {crossBrowserConfig.enabled
+                  ? ` · ${workload.maxCrossBrowserCombinations} XB combos (${workload.estimatedCrossBrowserReusedChromium} reused, ${workload.estimatedCrossBrowserSecondaryNavs} secondary)`
+                  : ''}{' '}
+                · {workload.estimatedTotalScreenshotsMax} shots
               </span>
             </div>
             <div className="grid gap-2 sm:grid-cols-3">
@@ -1399,6 +1569,109 @@ export function ScanLauncher({
                 {mode === 'crawl'
                   ? `up to ${crawlConfig.maxPages} × ${responsiveConfig.profiles.length} = ${crawlConfig.maxPages * responsiveConfig.profiles.length} combinations`
                   : `1 × ${responsiveConfig.profiles.length} profile${responsiveConfig.profiles.length === 1 ? '' : 's'}`}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Optional Cross-Browser Compatibility Testing Configuration */}
+      <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+        <div className="flex flex-col gap-3">
+          <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-800">
+            <input
+              type="checkbox"
+              checked={crossBrowserConfig.enabled}
+              disabled={busy}
+              onChange={(e) =>
+                onCrossBrowserConfigChange({
+                  ...crossBrowserConfig,
+                  enabled: e.target.checked,
+                })
+              }
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+            />
+            <span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                <Globe className="h-3.5 w-3.5 text-teal-700" />
+                Include Cross-Browser Compatibility Analysis (Desktop Engines)
+              </span>
+              <span className="mt-0.5 block text-[11px] text-slate-600">
+                Runs genuine Playwright-managed Chromium, Firefox, and WebKit engines at 1280×720
+                @1x inside the shared guard proxy and budget (never spoofs user agents, never
+                auto-downloads browsers, and does not certify installed Safari or physical devices).
+              </span>
+            </span>
+          </label>
+
+          {crossBrowserConfig.enabled && (
+            <div className="flex flex-wrap items-center gap-2 pl-6 text-xs">
+              {ALL_BROWSER_ENGINES.map((eng: BrowserEngineId) => {
+                const avail = browserAvailability.find((b) => b.engine === eng);
+                const checked = crossBrowserConfig.engines.includes(eng);
+                const label = CROSS_BROWSER_ENGINE_META[eng].label;
+                return (
+                  <label
+                    key={eng}
+                    title={
+                      avail && avail.status !== 'available'
+                        ? `${avail.message} Install via: ${avail.installCommand}`
+                        : CROSS_BROWSER_ENGINE_META[eng].scopeNote
+                    }
+                    className={`flex min-h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 ${
+                      checked
+                        ? 'border-teal-600 bg-teal-50 text-teal-900'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={busy}
+                      onChange={() => {
+                        if (checked && crossBrowserConfig.engines.length === 1) return;
+                        const next = checked
+                          ? crossBrowserConfig.engines.filter((x) => x !== eng)
+                          : [...crossBrowserConfig.engines, eng];
+                        onCrossBrowserConfigChange({ ...crossBrowserConfig, engines: next });
+                      }}
+                      className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                    />
+                    <span>{label}</span>
+                    {avail && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                          avail.status === 'available'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        {avail.status === 'available' ? 'ready' : avail.status.replace('_', ' ')}
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+              <label className="ml-2 flex min-h-7 cursor-pointer items-center gap-1.5 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={crossBrowserConfig.captureScreenshots}
+                  disabled={busy}
+                  onChange={(e) =>
+                    onCrossBrowserConfigChange({
+                      ...crossBrowserConfig,
+                      captureScreenshots: e.target.checked,
+                    })
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                />
+                <span>Desktop screenshots</span>
+              </label>
+              <span className="text-[11px] text-slate-600">
+                Workload:{' '}
+                {mode === 'crawl'
+                  ? `up to ${workload.maxCrossBrowserCombinations} combos (${workload.estimatedCrossBrowserReusedChromium} reused)`
+                  : `1 × ${crossBrowserConfig.engines.length} engine${crossBrowserConfig.engines.length === 1 ? '' : 's'}`}
               </span>
             </div>
           )}

@@ -69,12 +69,18 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 - Unified `ScanPlan` (`Quick` / `Balanced` / `Comprehensive` / `Custom`), per-module coverage (`all_eligible`, `representative`, `explicit_urls`), deterministic budget reservations with redistribution, pre-scan workload estimator, and finite server hard limits (`4,000` req / `200 MB` / `900s` / `75 MB` shots).
 - Structured `ResourceAccounting`, post-responsive finalization fixes, `horizontal_overflow` primary/child correlation, composite card overlap refinement, `/heavy/` 8-page local fixture, and `npm run benchmark:resources`.
 
-## Phase 3B.2+ — Cross-Browser, SQLite Persistence, Projects & Performance _(Next)_
+## Phase 3B.2 — Cross-Browser Compatibility Analysis (Desktop Engines) _(Current)_
 
-- Cross-browser testing support (Chromium, Firefox, WebKit) reusing Phase 3B.1 responsive contracts.
+- Genuine Playwright-managed desktop **Chromium**, **Firefox**, and **WebKit** (`1280×720 @1x`) compatibility checks sharing the existing `guard-proxy`, `CrawlBudget`, `ScanPlan`, and Chromium baseline reuse.
+- Live availability detection (`GET /api/browsers`, never auto-downloading), Firefox/WebKit safety parity, `X-SiteLens-Proxy-Auth` `407` challenge filtering, WebKit duplicate post-404 abort deduplication, Fixtures A–F (`/xb/*`), active **Cross-Browser** sidebar module with side-by-side comparison & lightbox, Page × Browser Matrix, and `npm run benchmark:cross-browser` (`17/17`).
+- Fixed both Phase 3B.1.1 follow-ups (true per-page `fullyAnalyzedPages` / `partiallyAnalyzedPages` / `unattemptedPages` counts, and dynamic strategy screenshot cap label in `ScanLauncher.tsx`).
+
+## Phase 3C+ — SQLite Persistence, Projects & Performance _(Next)_
+
 - Swap `JsonRunRepository` for SQLite behind `RunRepository` (preserving zero-cost local execution).
 - Saved Projects and reusable scan configurations.
 - Core Web Vitals & basic performance timing metrics (`TTFB`, `LCP`, `CLS`, page weight).
+- Optional multi-viewport cross-browser extension (desktop-first in Phase 3B.2).
 
 ## Phase 4 — Evidence, Journeys, Visual Regression & Client Reports
 

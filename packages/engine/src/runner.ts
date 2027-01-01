@@ -16,7 +16,14 @@ import {
   type AccessibilityConfig,
   type AccessibilityRunPayload,
   type AccessibilitySummary,
+  type BrowserEngineAvailability,
+  type BrowserEngineId,
   type ClassificationCounts,
+  type CrossBrowserConfig,
+  type CrossBrowserEngineMetrics,
+  type CrossBrowserPageEngineCell,
+  type CrossBrowserRunPayload,
+  type CrossBrowserSummary,
   type EngineError,
   type ExecutionStatus,
   type Finding,
@@ -34,6 +41,20 @@ import {
   type TestModuleResult,
   type UnifiedModuleOutcomes,
 } from '@sitelens/shared';
+import {
+  buildCrossBrowserRunPayload,
+  buildReusedChromiumCell,
+  collectCrossBrowserBaselineSnapshot,
+  createEmptyEngineMetrics,
+  crossBrowserSummaryToModuleResult,
+  detectBrowserAvailability,
+  getPlaywrightBrowserType,
+  isExactDesktopBaselineMatch,
+  makeUnattemptedXbCell,
+  makeUnavailableXbCell,
+  runCrossBrowserEnginePage,
+  type CrossBrowserBaselineSnapshot,
+} from './cross-browser/index.js';
 import {
   accessibilitySummaryToModuleResult,
   buildAccessibilityRunPayload,
@@ -67,6 +88,7 @@ import {
 } from './modules/screenshot.js';
 import {
   attachBrowserSecurityGuards,
+  buildBrowserLaunchOptions,
   buildHardenedChromiumArgs,
   type BrowserGuardState,
 } from './security/browser-guard.js';
@@ -98,10 +120,14 @@ export interface EngineRunInput {
   responsive?: ResponsiveConfig;
   responsiveTimeoutMs?: number;
   responsiveSettleDelayMs?: number;
+  crossBrowser?: CrossBrowserConfig;
+  crossBrowserTimeoutMs?: number;
+  crossBrowserObservationMs?: number;
   abortSignal?: AbortSignal;
   onStep?: (step: string) => void;
   /** Internal testing hooks for verifying engine-error, DNS, and cleanup paths. */
   launchBrowser?: () => Promise<Browser>;
+  launchCrossBrowser?: (engine: BrowserEngineId) => Promise<Browser>;
   captureScreenshot?: ScreenshotCaptureFn;
   executeAxeOverride?: () => Promise<AxeResults>;
   modules?: CheckModule[];
@@ -136,6 +162,10 @@ export interface EngineRunResult {
   responsiveSummary: ResponsiveSummary | null;
   responsivePrimaryBundle: ResponsiveCellBundle | null;
   responsiveScreenshots: CapturedScreenshot[];
+  crossBrowserPayload: CrossBrowserRunPayload | null;
+  crossBrowserSummary: CrossBrowserSummary | null;
+  crossBrowserPrimaryBaseline: CrossBrowserBaselineSnapshot | null;
+  crossBrowserScreenshots: CapturedScreenshot[];
   overallOutcome: SiteOutcome | null;
   moduleOutcomes: UnifiedModuleOutcomes | null;
   moduleResults: TestModuleResult[];
@@ -227,6 +257,7 @@ export interface SharedBrowserInspectionInput {
   responsiveTimeoutMs?: number;
   responsiveSettleDelayMs?: number;
   responsiveScreenshotBudget?: ResponsiveScreenshotBudget;
+  collectCrossBrowserBaseline?: boolean;
   executeAxeOverride?: () => Promise<AxeResults>;
   modules?: CheckModule[];
   lookupFn?: DnsLookupFn;
@@ -270,6 +301,7 @@ export async function inspectPageInBrowser(
     accessibilityPageBundle: AccessibilityPageBundle | null;
     elementScreenshots: CapturedScreenshot[];
     responsivePrimaryBundle: ResponsiveCellBundle | null;
+    crossBrowserPrimaryBaseline: CrossBrowserBaselineSnapshot | null;
   } = {
     browserContext: null,
     page: null,
@@ -278,6 +310,7 @@ export async function inspectPageInBrowser(
     accessibilityPageBundle: null,
     elementScreenshots: [],
     responsivePrimaryBundle: null,
+    crossBrowserPrimaryBaseline: null,
   };
   let pageSummary = emptyPageSummary(input.targetUrl);
   let renderSignals: RenderSignals | null = null;
@@ -493,6 +526,18 @@ export async function inspectPageInBrowser(
         resources.responsivePrimaryBundle = respRes.bundle;
       }
     }
+
+    if (
+      input.collectCrossBrowserBaseline &&
+      resources.page &&
+      isExactDesktopBaselineMatch(viewport) &&
+      !input.abortSignal?.aborted
+    ) {
+      resources.crossBrowserPrimaryBaseline = await collectCrossBrowserBaselineSnapshot(
+        resources.page,
+        resources.responsivePrimaryBundle?.observations,
+      );
+    }
   };
 
   try {
@@ -595,6 +640,7 @@ export async function inspectPageInBrowser(
       corePotentialIssues: correlated.classificationCounts.potentialIssues,
       accessibility: accessibilitySummary,
       responsive: null,
+      crossBrowser: null,
     });
 
     return {
@@ -623,6 +669,10 @@ export async function inspectPageInBrowser(
       responsiveSummary: null,
       responsivePrimaryBundle: resources.responsivePrimaryBundle,
       responsiveScreenshots: [],
+      crossBrowserPayload: null,
+      crossBrowserSummary: null,
+      crossBrowserPrimaryBaseline: resources.crossBrowserPrimaryBaseline,
+      crossBrowserScreenshots: [],
       overallOutcome: moduleOutcomes.overallOutcome,
       moduleOutcomes,
       moduleResults,
@@ -697,6 +747,10 @@ export async function inspectPageInBrowser(
         : null,
       responsivePrimaryBundle: null,
       responsiveScreenshots: [],
+      crossBrowserPayload: null,
+      crossBrowserSummary: null,
+      crossBrowserPrimaryBaseline: null,
+      crossBrowserScreenshots: [],
       overallOutcome: code === 'RUN_CANCELLED' ? 'inconclusive' : null,
       moduleOutcomes: computeUnifiedModuleOutcomes({
         executionStatus: code === 'RUN_CANCELLED' ? 'cancelled' : 'engine_error',
@@ -706,6 +760,7 @@ export async function inspectPageInBrowser(
         corePotentialIssues: 0,
         accessibility: cancelledA11ySummary,
         responsive: null,
+        crossBrowser: null,
       }),
       moduleResults:
         cancelledA11ySummary && input.accessibility
@@ -812,6 +867,10 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
         responsiveSummary: null,
         responsivePrimaryBundle: null,
         responsiveScreenshots: [],
+        crossBrowserPayload: null,
+        crossBrowserSummary: null,
+        crossBrowserPrimaryBaseline: null,
+        crossBrowserScreenshots: [],
         overallOutcome: correlated.siteOutcome,
         moduleOutcomes: computeUnifiedModuleOutcomes({
           executionStatus: 'completed',
@@ -821,6 +880,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
           corePotentialIssues: correlated.classificationCounts.potentialIssues,
           accessibility: null,
           responsive: null,
+          crossBrowser: null,
         }),
         moduleResults: [],
         resourceAccounting: null,
@@ -893,6 +953,11 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       responsive: input.responsive,
       responsiveTimeoutMs: input.responsiveTimeoutMs,
       responsiveSettleDelayMs: input.responsiveSettleDelayMs,
+      collectCrossBrowserBaseline: Boolean(
+        input.crossBrowser?.enabled &&
+        input.crossBrowser.engines.includes('chromium') &&
+        isExactDesktopBaselineMatch(viewport),
+      ),
       executeAxeOverride: input.executeAxeOverride,
       modules: input.modules,
       lookupFn: input.lookupFn,
@@ -916,23 +981,15 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       });
     };
 
-    if (!input.responsive?.enabled) {
+    if (!input.responsive?.enabled && !input.crossBrowser?.enabled) {
       return {
         ...primaryResult,
         resourceAccounting: buildSingleAccounting(0),
       };
     }
 
-    const respStartMs = Date.now();
-    const profiles = resolveResponsiveProfiles(input.responsive);
-    const browserVersion = resources.browser.version();
-    const primaryUrl = primaryResult.page.finalUrl ?? input.targetUrl;
-    const primaryEligible =
-      primaryResult.executionStatus === 'completed' &&
-      primaryResult.page.navigationSucceeded &&
-      primaryResult.page.httpStatus === 200;
-
-    const respBundles: ResponsiveCellBundle[] = [];
+    let responsivePayload: ResponsiveRunPayload | null = null;
+    let responsiveSummary: ResponsiveSummary | null = null;
     const responsiveScreenshots: CapturedScreenshot[] = [];
     const usedBytesInitial =
       (primaryResult.screenshot?.buffer.byteLength ?? 0) +
@@ -940,103 +997,290 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
     const respScreenshotBudget: ResponsiveScreenshotBudget = {
       remainingBytes: Math.max(0, MAX_TOTAL_SCREENSHOT_BYTES_HARD_LIMIT - usedBytesInitial),
     };
-    const extraRespLimitations: string[] = [];
+    const updatedModuleResults: TestModuleResult[] = [...primaryResult.moduleResults];
+    const primaryUrl = primaryResult.page.finalUrl ?? input.targetUrl;
+    const browserVersion = resources.browser.version();
+    const primaryEligible =
+      primaryResult.executionStatus === 'completed' &&
+      primaryResult.page.navigationSucceeded &&
+      primaryResult.page.httpStatus === 200;
 
-    for (const profile of profiles) {
-      if (
-        primaryResult.responsivePrimaryBundle &&
-        primaryResult.responsivePrimaryBundle.cell.profile.id === profile.id
-      ) {
-        respBundles.push(primaryResult.responsivePrimaryBundle);
-        continue;
+    if (input.responsive?.enabled) {
+      const respStartMs = Date.now();
+      const profiles = resolveResponsiveProfiles(input.responsive);
+      const respBundles: ResponsiveCellBundle[] = [];
+      const extraRespLimitations: string[] = [];
+
+      for (const profile of profiles) {
+        if (
+          primaryResult.responsivePrimaryBundle &&
+          primaryResult.responsivePrimaryBundle.cell.profile.id === profile.id
+        ) {
+          respBundles.push(primaryResult.responsivePrimaryBundle);
+          continue;
+        }
+
+        if (!primaryEligible) {
+          respBundles.push(
+            makeUnattemptedCell(
+              primaryUrl,
+              profile,
+              browserVersion,
+              'Primary page inspection did not return HTTP 200; responsive check skipped.',
+              'skipped',
+            ),
+          );
+          continue;
+        }
+
+        if (input.abortSignal?.aborted) {
+          respBundles.push(
+            makeUnattemptedCell(
+              primaryUrl,
+              profile,
+              browserVersion,
+              'Scan was cancelled before this viewport profile ran.',
+              'unattempted',
+            ),
+          );
+          continue;
+        }
+
+        const proxyStats = resources.guardProxy?.getStats();
+        if (proxyStats?.requestLimitReached || proxyStats?.byteLimitReached) {
+          extraRespLimitations.push(
+            'Shared scan request/transfer budget exhausted before completing all viewport profiles.',
+          );
+          respBundles.push(
+            makeUnattemptedCell(
+              primaryUrl,
+              profile,
+              browserVersion,
+              'Skipped because shared request/transfer budget was exhausted.',
+              'unattempted',
+            ),
+          );
+          continue;
+        }
+
+        input.onStep?.(`Inspecting responsive layout (${profile.label})`);
+        const out = await runSecondaryViewportInspection({
+          runId,
+          browser: resources.browser,
+          targetUrl: primaryUrl,
+          urlPolicy,
+          profile,
+          limits,
+          captureScreenshots: input.responsive.captureScreenshots,
+          screenshotTimeoutMs,
+          screenshotBudget: respScreenshotBudget,
+          guardProxy: resources.guardProxy,
+          budget: sharedBudget,
+          lookupFn: input.lookupFn,
+          allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
+          abortSignal: input.abortSignal,
+          settleDelayMs: input.responsiveSettleDelayMs,
+        });
+        respBundles.push(out.bundle);
+        if (out.screenshot) responsiveScreenshots.push(out.screenshot);
       }
 
-      if (!primaryEligible) {
-        respBundles.push(
-          makeUnattemptedCell(
-            primaryUrl,
-            profile,
-            browserVersion,
-            'Primary page inspection did not return HTTP 200; responsive check skipped.',
-            'skipped',
-          ),
-        );
-        continue;
-      }
-
-      if (input.abortSignal?.aborted) {
-        respBundles.push(
-          makeUnattemptedCell(
-            primaryUrl,
-            profile,
-            browserVersion,
-            'Scan was cancelled before this viewport profile ran.',
-            'unattempted',
-          ),
-        );
-        continue;
-      }
-
-      const proxyStats = resources.guardProxy?.getStats();
-      if (proxyStats?.requestLimitReached || proxyStats?.byteLimitReached) {
-        extraRespLimitations.push(
-          'Shared scan request/transfer budget exhausted before completing all viewport profiles.',
-        );
-        respBundles.push(
-          makeUnattemptedCell(
-            primaryUrl,
-            profile,
-            browserVersion,
-            'Skipped because shared request/transfer budget was exhausted.',
-            'unattempted',
-          ),
-        );
-        continue;
-      }
-
-      input.onStep?.(`Inspecting responsive layout (${profile.label})`);
-      const out = await runSecondaryViewportInspection({
-        runId,
-        browser: resources.browser,
-        targetUrl: primaryUrl,
-        urlPolicy,
-        profile,
-        limits,
-        captureScreenshots: input.responsive.captureScreenshots,
-        screenshotTimeoutMs,
-        screenshotBudget: respScreenshotBudget,
-        guardProxy: resources.guardProxy,
-        budget: sharedBudget,
-        lookupFn: input.lookupFn,
-        allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
-        abortSignal: input.abortSignal,
-        settleDelayMs: input.responsiveSettleDelayMs,
+      const cancelledDuringResp =
+        primaryResult.executionStatus === 'cancelled' || Boolean(input.abortSignal?.aborted);
+      responsivePayload = buildResponsiveRunPayload(runId, profiles, respBundles, {
+        browserEngine: 'chromium',
+        browserVersion,
+        uniquePagesDiscovered: 1,
+        primaryPagesInspected: primaryResult.page.navigationSucceeded ? 1 : 0,
+        plannedCombinations: profiles.length,
+        durationMs: Date.now() - respStartMs,
+        cancelled: cancelledDuringResp,
+        extraLimitations: extraRespLimitations,
       });
-      respBundles.push(out.bundle);
-      if (out.screenshot) responsiveScreenshots.push(out.screenshot);
+      responsiveSummary = responsivePayload.summary;
+      updatedModuleResults.push(
+        responsiveSummaryToModuleResult(responsiveSummary, input.responsive.captureScreenshots),
+      );
     }
 
-    const cancelledDuringResp =
+    let crossBrowserPayload: CrossBrowserRunPayload | null = null;
+    let crossBrowserSummary: CrossBrowserSummary | null = null;
+    const crossBrowserScreenshots: CapturedScreenshot[] = [];
+
+    if (input.crossBrowser?.enabled) {
+      const xbStartMs = Date.now();
+      const engines = input.crossBrowser.engines;
+      const availabilityList = await detectBrowserAvailability({ engines, probeLaunch: false });
+      const availabilityByEngine = new Map<BrowserEngineId, BrowserEngineAvailability>(
+        availabilityList.map((a) => [a.engine, a]),
+      );
+      const xbCells: CrossBrowserPageEngineCell[] = [];
+      const xbMetrics: CrossBrowserEngineMetrics[] = [];
+      const extraXbLimitations: string[] = [];
+
+      for (const engine of engines) {
+        const avail = availabilityByEngine.get(engine)!;
+        const metrics = createEmptyEngineMetrics(
+          engine,
+          engine === 'chromium' ? browserVersion : avail.version,
+        );
+
+        if (engine === 'chromium' && isExactDesktopBaselineMatch(viewport)) {
+          const cell = buildReusedChromiumCell({
+            runId,
+            pageUrl: primaryUrl,
+            engineVersion: browserVersion,
+            primaryResult,
+            baseline: primaryResult.crossBrowserPrimaryBaseline,
+          });
+          metrics.topLevelNavigationAttempts = 1;
+          metrics.routedRequestAttempts = primaryResult.observedRequestCount;
+          metrics.screenshotBytesStored = primaryResult.screenshot?.buffer.byteLength ?? 0;
+          metrics.durationMs = primaryResult.totalDurationMs;
+          xbCells.push(cell);
+          xbMetrics.push(metrics);
+          continue;
+        }
+
+        if (input.abortSignal?.aborted || primaryResult.executionStatus === 'cancelled') {
+          xbCells.push(
+            makeUnattemptedXbCell(
+              primaryUrl,
+              engine,
+              avail.version,
+              'Scan was cancelled before this browser engine ran.',
+              'cancelled',
+            ),
+          );
+          xbMetrics.push(metrics);
+          continue;
+        }
+
+        if (!primaryEligible && engine !== 'chromium') {
+          xbCells.push(
+            makeUnattemptedXbCell(
+              primaryUrl,
+              engine,
+              avail.version,
+              'Primary page inspection did not succeed; cross-browser check skipped.',
+              'skipped',
+            ),
+          );
+          xbMetrics.push(metrics);
+          continue;
+        }
+
+        if (avail.status !== 'available' && !input.launchCrossBrowser) {
+          extraXbLimitations.push(`${avail.label} unavailable: ${avail.message}`);
+          xbCells.push(makeUnavailableXbCell(primaryUrl, engine, avail));
+          xbMetrics.push(metrics);
+          continue;
+        }
+
+        const proxyStats = resources.guardProxy?.getStats();
+        if (proxyStats?.requestLimitReached || proxyStats?.byteLimitReached) {
+          extraXbLimitations.push(
+            'Shared scan request/transfer budget exhausted before completing all browser engines.',
+          );
+          xbCells.push(
+            makeUnattemptedXbCell(
+              primaryUrl,
+              engine,
+              avail.version,
+              'Skipped because shared request/transfer budget was exhausted.',
+              'unattempted',
+            ),
+          );
+          xbMetrics.push(metrics);
+          continue;
+        }
+
+        input.onStep?.(`Inspecting cross-browser compatibility (${avail.label})`);
+        let secondaryBrowser: Browser | null = null;
+        try {
+          secondaryBrowser = input.launchCrossBrowser
+            ? await input.launchCrossBrowser(engine)
+            : await getPlaywrightBrowserType(engine).launch(
+                buildBrowserLaunchOptions(engine, resources.guardProxy),
+              );
+          metrics.version = secondaryBrowser.version();
+          const out = await runCrossBrowserEnginePage({
+            runId,
+            engine,
+            browser: secondaryBrowser,
+            targetUrl: primaryUrl,
+            urlPolicy,
+            limits,
+            observationWindowMs:
+              input.crossBrowserObservationMs ?? Math.min(1_000, limits.observationWindowMs),
+            captureScreenshots: input.crossBrowser.captureScreenshots,
+            screenshotTimeoutMs,
+            screenshotBudget: respScreenshotBudget,
+            guardProxy: resources.guardProxy,
+            budget: sharedBudget,
+            lookupFn: input.lookupFn,
+            allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
+            timeoutMs: input.crossBrowserTimeoutMs,
+            abortSignal: input.abortSignal,
+          });
+          xbCells.push(out.cell);
+          if (out.screenshot) crossBrowserScreenshots.push(out.screenshot);
+          metrics.topLevelNavigationAttempts += out.metricsDelta.topLevelNavigationAttempts;
+          metrics.routedRequestAttempts += out.metricsDelta.routedRequestAttempts;
+          metrics.browserAllowedRequests += out.metricsDelta.browserAllowedRequests;
+          metrics.browserBlockedBeforeSend += out.metricsDelta.browserBlockedBeforeSend;
+          metrics.observedHttpResponses += out.metricsDelta.observedHttpResponses;
+          metrics.budgetUnitsConsumed = out.metricsDelta.budgetUnitsConsumed;
+          metrics.screenshotBytesStored += out.metricsDelta.screenshotBytesStored;
+          metrics.durationMs += out.metricsDelta.durationMs;
+        } catch (err: unknown) {
+          const msg = sanitizeEvidenceText(err instanceof Error ? err.message : String(err));
+          extraXbLimitations.push(`${avail.label} failed to launch: ${msg.slice(0, 260)}`);
+          xbCells.push(
+            makeUnavailableXbCell(
+              primaryUrl,
+              engine,
+              { ...avail, status: 'launch_failed', message: msg.slice(0, 260) },
+              `${avail.label} failed to launch: ${msg.slice(0, 260)}`,
+            ),
+          );
+        } finally {
+          if (secondaryBrowser) {
+            await safeClose(`${engine}-browser`, () => secondaryBrowser!.close());
+          }
+        }
+        xbMetrics.push(metrics);
+      }
+
+      const cancelledDuringXb =
+        primaryResult.executionStatus === 'cancelled' || Boolean(input.abortSignal?.aborted);
+      crossBrowserPayload = buildCrossBrowserRunPayload({
+        runId,
+        enginesSelected: engines,
+        engineAvailability: availabilityList,
+        engineMetrics: xbMetrics,
+        cells: xbCells,
+        eligiblePages: primaryEligible ? 1 : 0,
+        selectedPages: primaryEligible ? 1 : 0,
+        durationMs: Date.now() - xbStartMs,
+        cancelled: cancelledDuringXb,
+        extraLimitations: extraXbLimitations,
+      });
+      crossBrowserSummary = crossBrowserPayload.summary;
+      updatedModuleResults.push(
+        crossBrowserSummaryToModuleResult(
+          crossBrowserSummary,
+          input.crossBrowser.captureScreenshots,
+        ),
+      );
+    }
+
+    const finalCancelled =
       primaryResult.executionStatus === 'cancelled' || Boolean(input.abortSignal?.aborted);
-    const responsivePayload = buildResponsiveRunPayload(runId, profiles, respBundles, {
-      browserEngine: 'chromium',
-      browserVersion,
-      uniquePagesDiscovered: 1,
-      primaryPagesInspected: primaryResult.page.navigationSucceeded ? 1 : 0,
-      plannedCombinations: profiles.length,
-      durationMs: Date.now() - respStartMs,
-      cancelled: cancelledDuringResp,
-      extraLimitations: extraRespLimitations,
-    });
-    const responsiveSummary = responsivePayload.summary;
     const finalExecutionStatus: ExecutionStatus =
-      cancelledDuringResp && primaryResult.executionStatus === 'completed'
+      finalCancelled && primaryResult.executionStatus === 'completed'
         ? 'cancelled'
         : primaryResult.executionStatus;
-    const updatedModuleResults = [
-      ...primaryResult.moduleResults,
-      responsiveSummaryToModuleResult(responsiveSummary, input.responsive.captureScreenshots),
-    ];
     const finalModuleOutcomes = computeUnifiedModuleOutcomes({
       executionStatus: finalExecutionStatus,
       coreSiteOutcome: primaryResult.siteOutcome,
@@ -1045,7 +1289,12 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       corePotentialIssues: primaryResult.classificationCounts.potentialIssues,
       accessibility: primaryResult.accessibilitySummary,
       responsive: responsiveSummary,
+      crossBrowser: crossBrowserSummary,
     });
+
+    const extraShotBytes =
+      responsiveScreenshots.reduce((s, x) => s + x.buffer.byteLength, 0) +
+      crossBrowserScreenshots.reduce((s, x) => s + x.buffer.byteLength, 0);
 
     return {
       ...primaryResult,
@@ -1055,12 +1304,13 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       responsivePayload,
       responsiveSummary,
       responsiveScreenshots,
+      crossBrowserPayload,
+      crossBrowserSummary,
+      crossBrowserScreenshots,
       overallOutcome: finalModuleOutcomes.overallOutcome,
       moduleOutcomes: finalModuleOutcomes,
       moduleResults: updatedModuleResults,
-      resourceAccounting: buildSingleAccounting(
-        responsiveScreenshots.reduce((s, x) => s + x.buffer.byteLength, 0),
-      ),
+      resourceAccounting: buildSingleAccounting(extraShotBytes),
     };
   } catch (error: unknown) {
     const completedAtMs = Date.now();
@@ -1091,6 +1341,10 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       responsiveSummary: null,
       responsivePrimaryBundle: null,
       responsiveScreenshots: [],
+      crossBrowserPayload: null,
+      crossBrowserSummary: null,
+      crossBrowserPrimaryBaseline: null,
+      crossBrowserScreenshots: [],
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],

@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { AlertCircle, Radar } from 'lucide-react';
 import type {
   AccessibilityConfig,
+  BrowserEngineAvailability,
   CrawlConfig,
+  CrossBrowserConfig,
   DemoTarget,
   DemoTargetId,
   MultiPageFixtureId,
@@ -14,6 +16,7 @@ import type {
 import { AccessibilityResultsView } from '../components/AccessibilityResultsView.js';
 import { CrawlProgressPanel } from '../components/CrawlProgressPanel.js';
 import { CrawlResultsView } from '../components/CrawlResultsView.js';
+import { CrossBrowserResultsView } from '../components/CrossBrowserResultsView.js';
 import { FindingsList } from '../components/FindingsList.js';
 import { ResponsiveResultsView } from '../components/ResponsiveResultsView.js';
 import { ResultsOverview } from '../components/ResultsOverview.js';
@@ -41,6 +44,9 @@ interface ScanWorkspaceProps {
   onAccessibilityConfigChange: (config: AccessibilityConfig) => void;
   responsiveConfig: ResponsiveConfig;
   onResponsiveConfigChange: (config: ResponsiveConfig) => void;
+  crossBrowserConfig: CrossBrowserConfig;
+  onCrossBrowserConfigChange: (config: CrossBrowserConfig) => void;
+  browserAvailability: BrowserEngineAvailability[];
   scanPlan: ScanPlanRequest;
   onScanPlanChange: (plan: ScanPlanRequest) => void;
   externalScanEnabled: boolean;
@@ -82,6 +88,9 @@ export function ScanWorkspace({
   onAccessibilityConfigChange,
   responsiveConfig,
   onResponsiveConfigChange,
+  crossBrowserConfig,
+  onCrossBrowserConfigChange,
+  browserAvailability,
   scanPlan,
   onScanPlanChange,
   externalScanEnabled,
@@ -103,7 +112,7 @@ export function ScanWorkspace({
   loadingTargets,
 }: ScanWorkspaceProps) {
   const [singlePageTab, setSinglePageTab] = useState<
-    'diagnostics' | 'accessibility' | 'responsive'
+    'diagnostics' | 'accessibility' | 'responsive' | 'cross-browser'
   >('diagnostics');
   const screenshotArtifact =
     activeRun?.artifacts.find((artifact) => artifact.kind === 'screenshot') ?? null;
@@ -115,6 +124,10 @@ export function ScanWorkspace({
     activeRun?.responsiveSummary !== null &&
     activeRun?.responsiveSummary !== undefined &&
     activeRun.responsiveSummary.status !== 'not_run';
+  const hasXbResults =
+    activeRun?.crossBrowserSummary !== null &&
+    activeRun?.crossBrowserSummary !== undefined &&
+    activeRun.crossBrowserSummary.status !== 'not_run';
 
   return (
     <div className="space-y-5">
@@ -172,6 +185,9 @@ export function ScanWorkspace({
           onAccessibilityConfigChange={onAccessibilityConfigChange}
           responsiveConfig={responsiveConfig}
           onResponsiveConfigChange={onResponsiveConfigChange}
+          crossBrowserConfig={crossBrowserConfig}
+          onCrossBrowserConfigChange={onCrossBrowserConfigChange}
+          browserAvailability={browserAvailability}
           scanPlan={scanPlan}
           onScanPlanChange={onScanPlanChange}
           externalScanEnabled={externalScanEnabled}
@@ -224,7 +240,7 @@ export function ScanWorkspace({
             onCancel={isScanning ? onCancelScan : undefined}
             isCancelling={isCancelling}
           />
-          {(hasA11yResults || hasRespResults) && (
+          {(hasA11yResults || hasRespResults || hasXbResults) && (
             <div
               role="tablist"
               aria-label="Single-page results view"
@@ -279,12 +295,32 @@ export function ScanWorkspace({
                   {(activeRun.responsiveSummary?.uniqueDetectedIssueGroups ?? 0) === 1 ? '' : 's'})
                 </button>
               )}
+              {hasXbResults && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={singlePageTab === 'cross-browser'}
+                  onClick={() => setSinglePageTab('cross-browser')}
+                  className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                    singlePageTab === 'cross-browser'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  Cross-Browser ({activeRun.crossBrowserSummary?.uniqueDetectedIssueGroups ?? 0}{' '}
+                  issue
+                  {(activeRun.crossBrowserSummary?.uniqueDetectedIssueGroups ?? 0) === 1 ? '' : 's'}
+                  )
+                </button>
+              )}
             </div>
           )}
           {hasA11yResults && singlePageTab === 'accessibility' ? (
             <AccessibilityResultsView run={activeRun} isRunning={isScanning} />
           ) : hasRespResults && singlePageTab === 'responsive' ? (
             <ResponsiveResultsView run={activeRun} isRunning={isScanning} />
+          ) : hasXbResults && singlePageTab === 'cross-browser' ? (
+            <CrossBrowserResultsView run={activeRun} isRunning={isScanning} />
           ) : (
             <>
               <ResultsOverview run={activeRun} />

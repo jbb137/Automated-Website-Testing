@@ -2,14 +2,15 @@
 
 **SiteLens QA** is a local-first, modular automated website and web application testing platform built with TypeScript, React, Express, and Playwright. It is designed to inspect websites deterministically, capture reproducible evidence (findings + screenshots), and evolve over time into a commercial QA service tool or standalone SaaS platform.
 
-> **Current Stage:** Phase 3B.1.1 (Intelligent Scan Planning, Resource Management & Diagnostic Refinement)  
-> **Three Scan Modes + Accessibility & Responsive Modules:**
+> **Current Stage:** Phase 3B.2 (Cross-Browser Compatibility Analysis — Desktop Engines)  
+> **Three Scan Modes + Accessibility, Responsive & Cross-Browser Modules:**
 >
-> - **Demonstration Mode (`Demo Fixtures`):** Permanent controlled single-page fixtures (`/healthy`, `/faulty`, Accessibility Fixtures A/B/D/E + `/a11y/iframes`, and Responsive Fixtures A/B/C/D/F on `127.0.0.1:4174`).
+> - **Demonstration Mode (`Demo Fixtures`):** Permanent controlled single-page fixtures (`/healthy`, `/faulty`, Accessibility Fixtures A/B/D/E + `/a11y/iframes`, Responsive Fixtures A/B/C/D/F, and Cross-Browser Fixtures A–E on `127.0.0.1:4174`).
 > - **Single-Page Website Scan (`Website URL`):** Observational, single-page scanning of authorized public `http://` and `https://` websites protected by a per-run authenticated guard proxy (see [docs/NETWORK_SAFETY.md](./docs/NETWORK_SAFETY.md)).
-> - **Website-Wide Scan (`Site Crawl`):** Bounded sequential breadth-first multi-page crawling with `HEAD → GET` broken-link detection, shared crawl-wide budgets, live progress, cancellation, and startup crash recovery (plus isolated local `/multipage/*`, `/a11y/multipage/` Fixture C, and `/responsive/multipage/` Fixture E).
+> - **Website-Wide Scan (`Site Crawl`):** Bounded sequential breadth-first multi-page crawling with `HEAD → GET` broken-link detection, shared crawl-wide budgets, live progress, cancellation, and startup crash recovery (plus isolated local `/multipage/*`, `/a11y/multipage/` Fixture C, `/responsive/multipage/` Fixture E, `/heavy/`, and `/xb/multipage/` Fixture F).
 > - **Automated Accessibility (`Accessibility`, opt-in):** Locally bundled `axe-core@4.14.1` (`MPL-2.0`, zero CDN, zero popups) checking WCAG 2.0/2.1/2.2 A/AA automated rules + optional best practices, empty/loading/sandboxed iframe guards with distinct frame identity evidence, non-invasive element crop screenshots, cross-page rule grouping, and a manual review checklist. Automated checks never certify full WCAG compliance.
 > - **Responsive & Multi-Viewport Analysis (`Responsive`, opt-in):** Deterministic Chromium-only layout geometry checks across selectable emulated viewports (`desktop` `1280×720`, `tablet` `768×1024`, `mobile` `390×844`, optional `small_mobile` `320×568`, or custom viewport, max `4`/scan), baseline-first crawl scheduling, unified multi-module outcomes, side-by-side screenshots with toggleable read-only SVG overlays, and a page-profile coverage matrix. Never claims physical-device, iPhone, Android, Safari, or real touchscreen compatibility.
+> - **Cross-Browser Compatibility Analysis (`Cross-Browser`, opt-in):** Genuine Playwright-managed desktop **Chromium**, **Firefox**, and **WebKit** (`1280×720 @1x`, `en-US`, `America/New_York`, `light`) sharing the existing guard proxy, `CrawlBudget`, and Chromium baseline reuse, with live availability detection (`GET /api/browsers`, never auto-downloading), side-by-side screenshot comparison, Page × Browser Matrix, and honest engine metrics. Never spoofs user agents or claims physical-device, installed Safari, or all branded release compatibility.
 
 ## Prerequisites
 
@@ -47,23 +48,24 @@
 
 ## Common Commands
 
-| Command                        | Description                                                                                |
-| ------------------------------ | ------------------------------------------------------------------------------------------ |
-| `npm run dev`                  | Build shared/engine packages, then start watchers, demo site, API, and dashboard           |
-| `npm run build`                | Production build across all workspaces (`shared`, `engine`, `demo-site`, `api`, `web`)     |
-| `npm run typecheck`            | Run strict TypeScript type-checking across all workspaces                                  |
-| `npm run lint`                 | Run ESLint across source and test files                                                    |
-| `npm run format`               | Format code with Prettier                                                                  |
-| `npm run format:check`         | Verify formatting without modifying files                                                  |
-| `npm run test`                 | Run Vitest unit and integration tests (includes real Chromium engine & API tests)          |
-| `npm run test:e2e`             | Run Playwright end-to-end test against the full running dashboard                          |
-| `npm run benchmark`            | Run 7-group controlled diagnostic validation benchmark and 3-run repeatability checks      |
-| `npm run benchmark:a11y`       | Run 19-case controlled accessibility benchmark and disabled-vs-enabled overhead checks     |
-| `npm run benchmark:responsive` | Run 21-case controlled responsive benchmark, 4-way overhead, and 1-vs-3 viewport checks    |
-| `npm run benchmark:resources`  | Run 11-case scan-planning, accounting, heavy 8-page fixture, and strategy comparison suite |
-| `npm run check`                | Run `typecheck`, `lint`, `format:check`, `test`, and `build` in sequence                   |
-| `npm run playwright:install`   | Install Playwright's Chromium binary locally                                               |
-| `npm run hooks:install`        | Enable the local `.githooks/post-commit` auto-push backup hook                             |
+| Command                           | Description                                                                                     |
+| --------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `npm run dev`                     | Build shared/engine packages, then start watchers, demo site, API, and dashboard                |
+| `npm run build`                   | Production build across all workspaces (`shared`, `engine`, `demo-site`, `api`, `web`)          |
+| `npm run typecheck`               | Run strict TypeScript type-checking across all workspaces                                       |
+| `npm run lint`                    | Run ESLint across source and test files                                                         |
+| `npm run format`                  | Format code with Prettier                                                                       |
+| `npm run format:check`            | Verify formatting without modifying files                                                       |
+| `npm run test`                    | Run Vitest unit and integration tests (includes real Chromium engine & API tests)               |
+| `npm run test:e2e`                | Run Playwright end-to-end test against the full running dashboard                               |
+| `npm run benchmark`               | Run 7-group controlled diagnostic validation benchmark and 3-run repeatability checks           |
+| `npm run benchmark:a11y`          | Run 19-case controlled accessibility benchmark and disabled-vs-enabled overhead checks          |
+| `npm run benchmark:responsive`    | Run 21-case controlled responsive benchmark, 4-way overhead, and 1-vs-3 viewport checks         |
+| `npm run benchmark:resources`     | Run 11-case scan-planning, accounting, heavy 8-page fixture, and strategy comparison suite      |
+| `npm run benchmark:cross-browser` | Run 17-case cross-browser availability, safety, fixture A–F, heavy workload, & resilience suite |
+| `npm run check`                   | Run `typecheck`, `lint`, `format:check`, `test`, and `build` in sequence                        |
+| `npm run playwright:install`      | Install Playwright's Chromium binary locally                                                    |
+| `npm run hooks:install`           | Enable the local `.githooks/post-commit` auto-push backup hook                                  |
 
 ## Project Structure
 
@@ -104,4 +106,4 @@ This repository includes `.githooks/post-commit`, which automatically pushes eac
 
 - Only test websites you own or have explicit permission to inspect.
 - Website URL and Site Crawl modes require explicit authorization confirmation, enforce an outbound guard proxy blocking loopback/private/link-local/reserved IPv4 & IPv6 targets, restrict methods to `GET`/`HEAD`/`OPTIONS`, and verify TLS certificates strictly.
-- No credentials, API keys, external deployments, or paid services are used in Phase 0–3B.1.1 (`$0.00` spent; `axe-core@4.14.1` is `MPL-2.0`, zero new npm packages added in Phase 3B.1 or 3B.1.1).
+- No credentials, API keys, external deployments, or paid services are used in Phase 0–3B.2 (`$0.00` spent; `axe-core@4.14.1` is `MPL-2.0`, zero new npm packages added in Phases 3B.1, 3B.1.1, or 3B.2).

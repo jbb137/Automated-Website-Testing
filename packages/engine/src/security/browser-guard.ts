@@ -4,12 +4,14 @@ import {
   DEFAULT_EXTERNAL_ALLOWED_PORTS,
   isSameAuthorizedScope,
   redactSensitiveUrl,
+  type BrowserEngineId,
   type RedirectHop,
   type ScanLimitation,
   type ScanLimitsSnapshot,
 } from '@sitelens/shared';
+import type { LaunchOptions } from 'playwright';
 import type { CrawlBudget } from './crawl-budget.js';
-import type { PolicyBlockEvent } from './guard-proxy.js';
+import type { GuardProxyHandle, PolicyBlockEvent } from './guard-proxy.js';
 import { validateExternalUrlWithDns, type DnsLookupFn } from './ip-check.js';
 import { isProxyTransportErrorMessage } from '../diagnostics/rules.js';
 
@@ -39,6 +41,54 @@ export function buildHardenedChromiumArgs(): string[] {
   ];
 }
 
+export function buildHardenedFirefoxUserPrefs(): Record<string, string | number | boolean> {
+  return {
+    // Force Firefox to route localhost/127.0.0.1 through the guard proxy (empirically verified sentinelHits=0).
+    // Note: Do NOT set 'dom.serviceWorkers.enabled': false here — in Playwright Firefox 162 it breaks
+    // context.route()/page.route() interception; service workers are blocked via newContext({ serviceWorkers: 'block' }).
+    'network.proxy.allow_hijacking_localhost': true,
+    'network.proxy.no_proxies_on': '',
+    'network.dns.disablePrefetch': true,
+    'network.http.speculative-parallel-limit': 0,
+    'network.prefetch-next': false,
+  };
+}
+
+export function buildBrowserLaunchOptions(
+  engine: BrowserEngineId,
+  guardProxy: GuardProxyHandle | null,
+): LaunchOptions {
+  const base: LaunchOptions = {
+    headless: true,
+    ...(guardProxy
+      ? {
+          proxy: {
+            server: guardProxy.serverUrl,
+            username: guardProxy.username,
+            password: guardProxy.password,
+          },
+        }
+      : {}),
+  };
+  if (engine === 'chromium') {
+    return guardProxy ? { ...base, args: buildHardenedChromiumArgs() } : { headless: true };
+  }
+  if (engine === 'firefox') {
+    return guardProxy
+      ? { ...base, firefoxUserPrefs: buildHardenedFirefoxUserPrefs() }
+      : { headless: true };
+  }
+  return base;
+}
+
+export interface BrowserGuardAccountingHooks {
+  onTopLevelNav?: () => void;
+  onRoutedRequest?: () => void;
+  onAllowed?: () => void;
+  onBlocked?: () => void;
+  onBudgetUnitConsumed?: () => void;
+}
+
 export interface BrowserGuardOptions {
   context: BrowserContext;
   page: Page;
@@ -54,6 +104,7 @@ export interface BrowserGuardOptions {
   onRedirectHop: (hop: RedirectHop) => void;
   onRedirectHandoff?: (abortedUrl: string) => void;
   onLimitation: (limitation: ScanLimitation) => void;
+  accountingHooks?: BrowserGuardAccountingHooks;
 }
 
 export interface BrowserGuardState {
@@ -105,6 +156,7 @@ export async function attachBrowserSecurityGuards(
       return false;
     }
     outgoingRequests += 1;
+    options.accountingHooks?.onBudgetUnitConsumed?.();
     return true;
   };
 
@@ -171,6 +223,7 @@ export async function attachBrowserSecurityGuards(
       topLevelPolicyBlocked = true;
     }
     options.budget?.recordBrowserBlocked();
+    options.accountingHooks?.onBlocked?.();
     options.onPolicyBlock({
       reasonCode,
       message,
@@ -243,8 +296,10 @@ export async function attachBrowserSecurityGuards(
 
     const method = request.method().toUpperCase();
     options.budget?.recordRoutedRequestAttempt();
+    options.accountingHooks?.onRoutedRequest?.();
     if (isTopLevelNavigation) {
       options.budget?.recordTopLevelNavigationAttempt();
+      options.accountingHooks?.onTopLevelNav?.();
     }
     if (!allowedMethods.has(method)) {
       options.onLimitation({
@@ -327,6 +382,7 @@ export async function attachBrowserSecurityGuards(
     }
 
     options.budget?.recordBrowserAllowed();
+    options.accountingHooks?.onAllowed?.();
 
     if (!isTopLevelNavigation) {
       await route.continue();
