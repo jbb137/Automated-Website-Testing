@@ -7,6 +7,8 @@ import {
   CrawlPageRecordSchema,
   CrossBrowserRunPayloadSchema,
   HealthResponseSchema,
+  PerformanceAvailabilitySchema,
+  PerformanceRunPayloadSchema,
   ResponsiveRunPayloadSchema,
   RunListResponseSchema,
   RunRecordSchema,
@@ -24,6 +26,9 @@ import {
   type DemoTargetId,
   type HealthResponse,
   type MultiPageFixtureId,
+  type PerformanceAvailability,
+  type PerformanceConfig,
+  type PerformanceRunPayload,
   type ResponsiveConfig,
   type ResponsiveRunPayload,
   type RunRecord,
@@ -43,15 +48,22 @@ export class ApiRequestError extends Error {
   }
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const STATUS_REQUEST_TIMEOUT_MS = 8_000;
+
 async function requestJson<T>(
   path: string,
   schema: { parse: (input: unknown) => T },
   init?: RequestInit,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<T> {
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
     response = await fetch(path, {
       ...init,
+      signal: init?.signal ?? controller.signal,
       headers: {
         Accept: 'application/json',
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
@@ -59,12 +71,21 @@ async function requestJson<T>(
       },
     });
   } catch (error: unknown) {
+    if (controller.signal.aborted && !init?.signal?.aborted) {
+      throw new ApiRequestError(
+        0,
+        'REQUEST_TIMEOUT',
+        `Local backend API timed out after ${Math.round(timeoutMs / 1000)}s. Verify npm run dev is responsive.`,
+      );
+    }
     const message = error instanceof Error ? error.message : 'Network error';
     throw new ApiRequestError(
       0,
       'NETWORK_UNREACHABLE',
       `Unable to reach the local backend API (${message}). Verify npm run dev is running.`,
     );
+  } finally {
+    globalThis.clearTimeout(timeoutId);
   }
 
   let body: unknown;
@@ -95,11 +116,25 @@ async function requestJson<T>(
 }
 
 export async function fetchHealth(): Promise<HealthResponse> {
-  return requestJson('/api/health', HealthResponseSchema);
+  return requestJson('/api/health', HealthResponseSchema, undefined, STATUS_REQUEST_TIMEOUT_MS);
 }
 
 export async function fetchBrowsers(probe = false): Promise<BrowsersResponse> {
-  return requestJson(`/api/browsers${probe ? '?probe=true' : ''}`, BrowsersResponseSchema);
+  return requestJson(
+    `/api/browsers${probe ? '?probe=true' : ''}`,
+    BrowsersResponseSchema,
+    undefined,
+    probe ? DEFAULT_REQUEST_TIMEOUT_MS : STATUS_REQUEST_TIMEOUT_MS,
+  );
+}
+
+export async function fetchPerformanceStatus(refresh = false): Promise<PerformanceAvailability> {
+  return requestJson(
+    `/api/performance/status${refresh ? '?refresh=true' : ''}`,
+    PerformanceAvailabilitySchema,
+    undefined,
+    STATUS_REQUEST_TIMEOUT_MS,
+  );
 }
 
 export async function fetchTargets(): Promise<DemoTarget[]> {
@@ -121,6 +156,7 @@ export async function createDemoRun(
   accessibility?: AccessibilityConfig,
   responsive?: ResponsiveConfig,
   crossBrowser?: CrossBrowserConfig,
+  performance?: PerformanceConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -130,6 +166,7 @@ export async function createDemoRun(
       ...(accessibility ? { accessibility } : {}),
       ...(responsive ? { responsive } : {}),
       ...(crossBrowser ? { crossBrowser } : {}),
+      ...(performance ? { performance } : {}),
     }),
   });
 }
@@ -140,6 +177,7 @@ export async function createExternalUrlRun(
   accessibility?: AccessibilityConfig,
   responsive?: ResponsiveConfig,
   crossBrowser?: CrossBrowserConfig,
+  performance?: PerformanceConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -150,6 +188,7 @@ export async function createExternalUrlRun(
       ...(accessibility ? { accessibility } : {}),
       ...(responsive ? { responsive } : {}),
       ...(crossBrowser ? { crossBrowser } : {}),
+      ...(performance ? { performance } : {}),
     }),
   });
 }
@@ -162,6 +201,7 @@ export async function createCrawlExternalRun(
   responsive?: ResponsiveConfig,
   scanPlan?: ScanPlanRequest,
   crossBrowser?: CrossBrowserConfig,
+  performance?: PerformanceConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -174,6 +214,7 @@ export async function createCrawlExternalRun(
       ...(responsive ? { responsive } : {}),
       ...(scanPlan ? { scanPlan } : {}),
       ...(crossBrowser ? { crossBrowser } : {}),
+      ...(performance ? { performance } : {}),
     }),
   });
 }
@@ -185,6 +226,7 @@ export async function createCrawlFixtureRun(
   responsive?: ResponsiveConfig,
   scanPlan?: ScanPlanRequest,
   crossBrowser?: CrossBrowserConfig,
+  performance?: PerformanceConfig,
 ): Promise<RunRecord> {
   return requestJson('/api/runs', RunRecordSchema, {
     method: 'POST',
@@ -196,8 +238,36 @@ export async function createCrawlFixtureRun(
       ...(responsive ? { responsive } : {}),
       ...(scanPlan ? { scanPlan } : {}),
       ...(crossBrowser ? { crossBrowser } : {}),
+      ...(performance ? { performance } : {}),
     }),
   });
+}
+
+export async function fetchPerformanceReport(
+  runId: string,
+  filters: {
+    profile?: string;
+    category?: string;
+    classification?: string;
+    severity?: string;
+    page?: string;
+    q?: string;
+  } = {},
+): Promise<PerformanceRunPayload> {
+  const params = new URLSearchParams();
+  if (filters.profile && filters.profile !== 'all') params.set('profile', filters.profile);
+  if (filters.category && filters.category !== 'all') params.set('category', filters.category);
+  if (filters.classification && filters.classification !== 'all') {
+    params.set('classification', filters.classification);
+  }
+  if (filters.severity && filters.severity !== 'all') params.set('severity', filters.severity);
+  if (filters.page && filters.page !== 'all') params.set('page', filters.page);
+  if (filters.q) params.set('q', filters.q);
+  const query = params.toString();
+  return requestJson(
+    `/api/runs/${encodeURIComponent(runId)}/performance${query ? `?${query}` : ''}`,
+    PerformanceRunPayloadSchema,
+  );
 }
 
 export async function fetchCrossBrowserReport(

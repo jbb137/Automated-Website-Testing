@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   defaultAccessibilityConfig,
   defaultCrossBrowserConfig,
+  defaultPerformanceConfig,
   defaultResponsiveConfig,
   type AccessibilityConfig,
   type BrowserEngineAvailability,
@@ -11,6 +12,7 @@ import {
   type DemoTargetId,
   type HealthResponse,
   type MultiPageFixtureId,
+  type PerformanceConfig,
   type ResponsiveConfig,
   type RunRecord,
   type RunSummary,
@@ -33,6 +35,7 @@ import {
 } from './lib/api.js';
 import { AccessibilityPage } from './pages/AccessibilityPage.js';
 import { CrossBrowserPage } from './pages/CrossBrowserPage.js';
+import { PerformancePage } from './pages/PerformancePage.js';
 import { ResponsivePage } from './pages/ResponsivePage.js';
 import { RunHistory } from './pages/RunHistory.js';
 import { ScanWorkspace } from './pages/ScanWorkspace.js';
@@ -83,6 +86,13 @@ export function App() {
   );
   const [crossBrowserConfig, setCrossBrowserConfig] = useState<CrossBrowserConfig>(() =>
     defaultCrossBrowserConfig({ enabled: false }),
+  );
+  const [performanceConfig, setPerformanceConfig] = useState<PerformanceConfig>(() =>
+    defaultPerformanceConfig({
+      enabled: false,
+      mode: 'lightweight',
+      profiles: ['mobile', 'desktop'],
+    }),
   );
   const [browserAvailability, setBrowserAvailability] = useState<BrowserEngineAvailability[]>([]);
   const [scanPlan, setScanPlan] = useState<ScanPlanRequest>({
@@ -234,10 +244,18 @@ export function App() {
       const a11yOpt = accessibilityConfig.enabled ? accessibilityConfig : undefined;
       const respOpt = responsiveConfig.enabled ? responsiveConfig : undefined;
       const xbOpt = crossBrowserConfig.enabled ? crossBrowserConfig : undefined;
+      const perfOpt = performanceConfig.enabled ? performanceConfig : undefined;
       if (scanMode === 'demo') {
-        created = await createDemoRun(selectedTargetId, a11yOpt, respOpt, xbOpt);
+        created = await createDemoRun(selectedTargetId, a11yOpt, respOpt, xbOpt, perfOpt);
       } else if (scanMode === 'url') {
-        created = await createExternalUrlRun(externalUrl.trim(), true, a11yOpt, respOpt, xbOpt);
+        created = await createExternalUrlRun(
+          externalUrl.trim(),
+          true,
+          a11yOpt,
+          respOpt,
+          xbOpt,
+          perfOpt,
+        );
         setAuthorizationChecked(false);
       } else if (crawlSourceMode === 'fixture') {
         created = await createCrawlFixtureRun(
@@ -247,6 +265,7 @@ export function App() {
           respOpt,
           scanPlan,
           xbOpt,
+          perfOpt,
         );
       } else {
         created = await createCrawlExternalRun(
@@ -257,6 +276,7 @@ export function App() {
           respOpt,
           scanPlan,
           xbOpt,
+          perfOpt,
         );
         setAuthorizationChecked(false);
       }
@@ -436,6 +456,42 @@ export function App() {
     }
   };
 
+  const handleLaunchPerfDemoFixture = async (targetId: DemoTargetId) => {
+    setActionError(null);
+    setConflictRunId(null);
+    setIsCancelling(false);
+    setIsSubmitting(true);
+    try {
+      const enabledPerf: PerformanceConfig = { ...performanceConfig, enabled: true };
+      const targetMeta = targets.find((t) => t.id === targetId);
+      const a11yOpt = targetMeta?.isAccessibilityFixture
+        ? { ...accessibilityConfig, enabled: true }
+        : undefined;
+      const respOpt = targetMeta?.isResponsiveFixture
+        ? { ...responsiveConfig, enabled: true }
+        : undefined;
+      const xbOpt = targetMeta?.isCrossBrowserFixture
+        ? { ...crossBrowserConfig, enabled: true }
+        : undefined;
+      setPerformanceConfig(enabledPerf);
+      if (a11yOpt) setAccessibilityConfig(a11yOpt);
+      if (respOpt) setResponsiveConfig(respOpt);
+      if (xbOpt) setCrossBrowserConfig(xbOpt);
+      setScanMode('demo');
+      setSelectedTargetId(targetId);
+      const created = await createDemoRun(targetId, a11yOpt, respOpt, xbOpt, enabledPerf);
+      setActiveRun(created);
+      setActiveRoute('performance');
+      void refreshHistory();
+    } catch (error: unknown) {
+      setActionError(
+        error instanceof Error ? error.message : 'Failed to start performance fixture scan.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleCancelScan = async () => {
     if (!activeRun || isTerminal(activeRun)) return;
     setActionError(null);
@@ -552,6 +608,8 @@ export function App() {
               onResponsiveConfigChange={setResponsiveConfig}
               crossBrowserConfig={crossBrowserConfig}
               onCrossBrowserConfigChange={setCrossBrowserConfig}
+              performanceConfig={performanceConfig}
+              onPerformanceConfigChange={setPerformanceConfig}
               browserAvailability={browserAvailability}
               scanPlan={scanPlan}
               onScanPlanChange={setScanPlan}
@@ -643,6 +701,29 @@ export function App() {
               }}
               onLaunchCrawlFixture={(id) => {
                 void handleLaunchXbCrawlFixture(id);
+              }}
+              onOpenRunById={(id) => {
+                void handleOpenRunById(id, true);
+              }}
+              onCancelScan={() => {
+                void handleCancelScan();
+              }}
+              onGoToNewScan={() => setActiveRoute('scan')}
+              isScanning={isScanning}
+              isSubmitting={isSubmitting}
+              isCancelling={isCancelling}
+              apiOnline={apiOnline}
+              demoSiteAvailable={health?.demoSiteAvailable ?? false}
+            />
+          ) : activeRoute === 'performance' ? (
+            <PerformancePage
+              targets={targets}
+              runs={runs}
+              activeRun={activeRun}
+              performanceConfig={performanceConfig}
+              onPerformanceConfigChange={setPerformanceConfig}
+              onLaunchDemoFixture={(id) => {
+                void handleLaunchPerfDemoFixture(id);
               }}
               onOpenRunById={(id) => {
                 void handleOpenRunById(id, true);

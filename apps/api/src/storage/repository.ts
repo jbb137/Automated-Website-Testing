@@ -5,6 +5,7 @@ import type {
   CrawlLinksPayload,
   CrawlPageRecord,
   CrossBrowserRunPayload,
+  PerformanceRunPayload,
   ResponsiveRunPayload,
   RunRecord,
   RunSummary,
@@ -37,6 +38,8 @@ export interface RunRepository {
   getResponsiveReport(runId: string): Promise<ResponsiveRunPayload | null>;
   saveCrossBrowserReport(payload: CrossBrowserRunPayload): Promise<void>;
   getCrossBrowserReport(runId: string): Promise<CrossBrowserRunPayload | null>;
+  savePerformanceReport(payload: PerformanceRunPayload): Promise<void>;
+  getPerformanceReport(runId: string): Promise<PerformanceRunPayload | null>;
   saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata>;
   resolveArtifactFilePath(runId: string, artifactId: string): Promise<string | null>;
 }

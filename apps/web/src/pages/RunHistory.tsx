@@ -179,6 +179,37 @@ export function RunHistory({ runs, loading, onRefresh, onSelectRun }: RunHistory
                               No XB
                             </span>
                           )}
+                          {run.performanceSummary && run.performanceSummary.status !== 'not_run' ? (
+                            <span
+                              title={`Performance (${run.performanceSummary.mode}): ${run.performanceSummary.coverageLabel}`}
+                              className={`inline-flex whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
+                                run.performanceSummary.status === 'partial' ||
+                                run.performanceSummary.status === 'failed'
+                                  ? 'bg-amber-50 text-amber-800 ring-amber-200'
+                                  : run.performanceSummary.opportunityGroupCount > 0
+                                    ? 'bg-sky-50 text-sky-900 ring-sky-200'
+                                    : 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                              }`}
+                            >
+                              Perf:{' '}
+                              {run.performanceSummary.status === 'failed'
+                                ? 'Unavailable'
+                                : run.performanceSummary.status === 'cancelled'
+                                  ? 'Cancelled'
+                                  : run.performanceSummary.status === 'partial'
+                                    ? 'Partial'
+                                    : run.performanceSummary.singlePageScore !== null
+                                      ? `${run.performanceSummary.singlePageScore}`
+                                      : `${run.performanceSummary.mode === 'detailed' ? 'Lab' : 'LW'}`}
+                            </span>
+                          ) : (
+                            <span
+                              title="Performance analysis was not performed on this run"
+                              className="inline-flex whitespace-nowrap rounded-full bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200"
+                            >
+                              No Perf
+                            </span>
+                          )}
                           {run.scanStrategy && (
                             <span className="inline-flex whitespace-nowrap rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-slate-200 capitalize">
                               {run.scanStrategy}

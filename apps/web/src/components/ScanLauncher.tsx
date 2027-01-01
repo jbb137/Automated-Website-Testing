@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   FlaskConical,
+  Gauge,
   Globe,
   Loader2,
   MonitorSmartphone,
@@ -17,6 +18,7 @@ import {
   EXCLUDED_PATH_MAX_COUNT,
   ExcludedPathSchema,
   ALL_BROWSER_ENGINES,
+  ALL_PERFORMANCE_PROFILES,
   CROSS_BROWSER_ENGINE_META,
   HEAVY_MULTI_PAGE_DEMO_TARGET,
   MULTI_PAGE_DEMO_TARGET,
@@ -38,6 +40,8 @@ import {
   type DemoTargetId,
   type ModuleCoverageMode,
   type MultiPageFixtureId,
+  type PerformanceConfig,
+  type PerformanceProfileId,
   type ResponsiveConfig,
   type ResponsivePresetId,
   type ScanLimitsSnapshot,
@@ -70,6 +74,8 @@ interface ScanLauncherProps {
   onResponsiveConfigChange: (config: ResponsiveConfig) => void;
   crossBrowserConfig: CrossBrowserConfig;
   onCrossBrowserConfigChange: (config: CrossBrowserConfig) => void;
+  performanceConfig: PerformanceConfig;
+  onPerformanceConfigChange: (config: PerformanceConfig) => void;
   browserAvailability: BrowserEngineAvailability[];
   scanPlan: ScanPlanRequest;
   onScanPlanChange: (plan: ScanPlanRequest) => void;
@@ -110,6 +116,8 @@ export function ScanLauncher({
   onResponsiveConfigChange,
   crossBrowserConfig,
   onCrossBrowserConfigChange,
+  performanceConfig,
+  onPerformanceConfigChange,
   browserAvailability,
   scanPlan,
   onScanPlanChange,
@@ -166,6 +174,7 @@ export function ScanLauncher({
   const a11yCov = scanPlan.accessibilityCoverage ?? strategyDefaults.accessibilityCoverage;
   const respCov = scanPlan.responsiveCoverage ?? strategyDefaults.responsiveCoverage;
   const xbCov = scanPlan.crossBrowserCoverage ?? strategyDefaults.crossBrowserCoverage;
+  const perfCov = scanPlan.performanceCoverage ?? strategyDefaults.performanceCoverage;
   const workload = estimateScanWorkload({
     strategy: scanPlan.strategy,
     maxPrimaryPages: crawlConfig.maxPages,
@@ -177,6 +186,8 @@ export function ScanLauncher({
     responsiveCoverage: respCov,
     crossBrowser: crossBrowserConfig,
     crossBrowserCoverage: xbCov,
+    performance: performanceConfig,
+    performanceCoverage: perfCov,
     maxRequests: effectiveMaxRequests,
     maxTransferBytes: effectiveMaxTransferBytes,
     maxCrawlDurationMs: effectiveMaxDurationMs,
@@ -196,6 +207,7 @@ export function ScanLauncher({
       accessibilityCoverage: { ...def.accessibilityCoverage },
       responsiveCoverage: { ...def.responsiveCoverage },
       crossBrowserCoverage: { ...def.crossBrowserCoverage },
+      performanceCoverage: { ...def.performanceCoverage },
       prioritizeSecondaryBudget: nextStrategy !== 'comprehensive',
     });
     if (nextStrategy !== 'custom') {
@@ -1089,7 +1101,9 @@ export function ScanLauncher({
             <div>
               <div className="mb-1 font-semibold text-slate-800">Exclusions &amp; Scope Notes</div>
               <ul className="list-disc space-y-0.5 pl-4 text-slate-600">
-                <li>Does not submit forms, click buttons, log in, or run performance audits</li>
+                <li>
+                  Does not submit forms, click buttons, or log in (performance audits are opt-in)
+                </li>
                 <li>
                   Skips query-string links, downloads, auth/logout/delete paths, &amp; sensitive
                   URLs
@@ -1327,6 +1341,11 @@ export function ScanLauncher({
                 {crossBrowserConfig.enabled
                   ? ` · ${workload.maxCrossBrowserCombinations} XB combos (${workload.estimatedCrossBrowserReusedChromium} reused, ${workload.estimatedCrossBrowserSecondaryNavs} secondary)`
                   : ''}{' '}
+                {performanceConfig.enabled
+                  ? performanceConfig.mode === 'detailed'
+                    ? ` · ${workload.maxPerformanceAuditCombinations} perf lab audit(s) (${workload.estimatedPerformanceAdditionalNavs} extra cold navs)`
+                    : ` · ${workload.plannedPerformanceLightweightPagesMax} lightweight perf page(s) (0 extra reqs)`
+                  : ''}
                 · {workload.estimatedTotalScreenshotsMax} shots
               </span>
             </div>
@@ -1672,6 +1691,130 @@ export function ScanLauncher({
                 {mode === 'crawl'
                   ? `up to ${workload.maxCrossBrowserCombinations} combos (${workload.estimatedCrossBrowserReusedChromium} reused)`
                   : `1 × ${crossBrowserConfig.engines.length} engine${crossBrowserConfig.engines.length === 1 ? '' : 's'}`}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Optional Performance Analysis Configuration */}
+      <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+        <div className="flex flex-col gap-3">
+          <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-800">
+            <input
+              type="checkbox"
+              checked={performanceConfig.enabled}
+              disabled={busy}
+              onChange={(e) =>
+                onPerformanceConfigChange({
+                  ...performanceConfig,
+                  enabled: e.target.checked,
+                })
+              }
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+            />
+            <span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                <Gauge className="h-3.5 w-3.5 text-teal-700" />
+                Include Performance Analysis
+              </span>
+              <span className="mt-0.5 block text-[11px] text-slate-600">
+                Lightweight mode collects zero-extra-request browser timings on primary Chromium
+                navigations. Detailed mode runs guarded Lighthouse 13 laboratory audits (desktop /
+                emulated mobile) inside the shared budget. Controlled lab data only — never field
+                CrUX or physical-phone claims.
+              </span>
+            </span>
+          </label>
+
+          {performanceConfig.enabled && (
+            <div className="flex flex-wrap items-center gap-2 pl-6 text-xs">
+              <select
+                aria-label="Performance analysis mode"
+                value={performanceConfig.mode}
+                disabled={busy}
+                onChange={(e) =>
+                  onPerformanceConfigChange({
+                    ...performanceConfig,
+                    mode: e.target.value as 'lightweight' | 'detailed',
+                  })
+                }
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-800"
+              >
+                <option value="lightweight">Lightweight (reuses primary nav, 0 extra reqs)</option>
+                <option value="detailed">Detailed (Lighthouse 13 cold lab audits)</option>
+              </select>
+
+              {performanceConfig.mode === 'detailed' && (
+                <>
+                  {ALL_PERFORMANCE_PROFILES.map((p: PerformanceProfileId) => {
+                    const checked = performanceConfig.profiles.includes(p);
+                    return (
+                      <label
+                        key={p}
+                        className={`flex min-h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 ${
+                          checked
+                            ? 'border-teal-600 bg-teal-50 text-teal-900'
+                            : 'border-slate-300 bg-white text-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={busy}
+                          onChange={() => {
+                            if (checked && performanceConfig.profiles.length === 1) return;
+                            const next = checked
+                              ? performanceConfig.profiles.filter((x) => x !== p)
+                              : [...performanceConfig.profiles, p];
+                            onPerformanceConfigChange({ ...performanceConfig, profiles: next });
+                          }}
+                          className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                        />
+                        <span className="capitalize">{p}</span>
+                      </label>
+                    );
+                  })}
+                  <select
+                    aria-label="Performance audit repeats"
+                    value={performanceConfig.repeats}
+                    disabled={busy}
+                    onChange={(e) =>
+                      onPerformanceConfigChange({
+                        ...performanceConfig,
+                        repeats: Number(e.target.value),
+                      })
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
+                  >
+                    <option value={1}>1 repeat</option>
+                    <option value={2}>2 repeats</option>
+                    <option value={3}>3 repeats</option>
+                  </select>
+                  <label className="ml-1 flex min-h-7 cursor-pointer items-center gap-1.5 text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={performanceConfig.captureEvidence}
+                      disabled={busy}
+                      onChange={(e) =>
+                        onPerformanceConfigChange({
+                          ...performanceConfig,
+                          captureEvidence: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                    />
+                    <span>Filmstrip evidence</span>
+                  </label>
+                </>
+              )}
+              <span className="text-[11px] text-slate-600">
+                Workload:{' '}
+                {performanceConfig.mode === 'lightweight'
+                  ? '0 additional HTTP requests'
+                  : mode === 'crawl'
+                    ? `${workload.plannedPerformanceDetailedPagesMax} page(s) × ${performanceConfig.profiles.length} profile(s) × ${performanceConfig.repeats} repeat(s) = ${workload.maxPerformanceAuditCombinations} extra nav(s)`
+                    : `1 × ${performanceConfig.profiles.length} profile(s) × ${performanceConfig.repeats} repeat(s) = ${performanceConfig.profiles.length * performanceConfig.repeats} extra nav(s)`}
               </span>
             </div>
           )}

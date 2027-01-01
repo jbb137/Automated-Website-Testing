@@ -181,13 +181,17 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
     run.crossBrowserSummary && run.crossBrowserSummary.status !== 'not_run'
       ? run.crossBrowserSummary
       : null;
+  const perf =
+    run.performanceSummary && run.performanceSummary.status !== 'not_run'
+      ? run.performanceSummary
+      : null;
   const hasA11yViolations = a11y !== null && a11y.uniqueViolationRuleGroups > 0;
   const hasRespIssues = resp !== null && resp.uniqueDetectedIssueGroups > 0;
   const hasRespVerify = resp !== null && resp.uniqueNeedsVerificationGroups > 0;
   const hasXbIssues = xb !== null && xb.uniqueDetectedIssueGroups > 0;
   const hasXbVerify = xb !== null && xb.uniqueNeedsVerificationGroups > 0;
   const unified = run.overallOutcome ?? run.siteOutcome;
-  const hasOtherModuleEnabled = a11y !== null || resp !== null || xb !== null;
+  const hasOtherModuleEnabled = a11y !== null || resp !== null || xb !== null || perf !== null;
   const unifiedIsIssues =
     unified === 'issues_found' || hasA11yViolations || hasRespIssues || hasXbIssues;
   const unifiedIsInconclusive =
@@ -199,6 +203,8 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
       resp?.status === 'failed' ||
       xb?.status === 'partial' ||
       xb?.status === 'failed' ||
+      perf?.status === 'partial' ||
+      perf?.status === 'failed' ||
       hasRespVerify ||
       hasXbVerify);
 
@@ -310,6 +316,27 @@ export function RunStatusBanner({ run, onCancel, isCancelling = false }: RunStat
                         : hasXbVerify
                           ? `XB: ${xb.uniqueNeedsVerificationGroups} verify`
                           : 'XB: 0 issues'}
+                </span>
+              )}
+              {perf && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${
+                    perf.status === 'partial' || perf.status === 'failed'
+                      ? 'bg-amber-50 text-amber-800 ring-amber-200'
+                      : perf.opportunityGroupCount > 0
+                        ? 'bg-sky-50 text-sky-900 ring-sky-200'
+                        : 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                  }`}
+                >
+                  {perf.status === 'partial'
+                    ? 'Perf: Partial'
+                    : perf.status === 'failed'
+                      ? 'Perf: Unavailable'
+                      : perf.singlePageScore !== null
+                        ? `Perf: ${perf.singlePageScore}`
+                        : perf.opportunityGroupCount > 0
+                          ? `Perf: ${perf.opportunityGroupCount} opp`
+                          : 'Perf: Done'}
                 </span>
               )}
               <span

@@ -15,7 +15,7 @@
   "scripts": {
     "build:packages": "tsc -b packages/shared packages/engine fixtures/demo-site",
     "build": "npm run build:packages && npm run build --workspace=@sitelens/api && npm run build --workspace=@sitelens/web",
-    "dev": "npm run build:packages && concurrently --names \"pkgs,demo,api,web\" --prefix-colors \"gray,cyan,magenta,green\" --kill-others-on-fail \"tsc -b --watch --preserveWatchOutput packages/shared packages/engine\" \"npm run dev --workspace=@sitelens/demo-site\" \"npm run dev --workspace=@sitelens/api\" \"npm run dev --workspace=@sitelens/web\"",
+    "dev": "npm run build:packages && npm run build --workspace=@sitelens/api && concurrently --names \"pkgs,demo,api,web\" --prefix-colors \"gray,cyan,magenta,green\" --kill-others-on-fail \"tsc -b --watch --preserveWatchOutput packages/shared packages/engine apps/api\" \"npm run dev --workspace=@sitelens/demo-site\" \"npm run dev --workspace=@sitelens/api\" \"npm run dev --workspace=@sitelens/web\"",
     "typecheck": "npm run build:packages && tsc --noEmit -p apps/api/tsconfig.json && npm run typecheck --workspace=@sitelens/web",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -28,6 +28,7 @@
     "benchmark:responsive": "npm run build:packages && tsx packages/engine/src/benchmark/responsive-cli.ts",
     "benchmark:resources": "npm run build:packages && tsx packages/engine/src/benchmark/resources-cli.ts",
     "benchmark:cross-browser": "npm run build:packages && tsx packages/engine/src/benchmark/cross-browser-cli.ts",
+    "benchmark:performance": "npm run build:packages && tsx packages/engine/src/benchmark/performance-cli.ts",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run test && npm run build",
     "playwright:install": "playwright install chromium",
     "hooks:install": "git config core.hooksPath .githooks"

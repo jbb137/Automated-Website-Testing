@@ -2,15 +2,16 @@
 
 **SiteLens QA** is a local-first, modular automated website and web application testing platform built with TypeScript, React, Express, and Playwright. It is designed to inspect websites deterministically, capture reproducible evidence (findings + screenshots), and evolve over time into a commercial QA service tool or standalone SaaS platform.
 
-> **Current Stage:** Phase 3B.2.1 (Cross-Browser Diagnostic Accuracy & Targeted Refinement — `v0.6.1-phase3b21`)  
-> **Three Scan Modes + Accessibility, Responsive & Cross-Browser Modules:**
+> **Current Stage:** Phase 3C (Website Performance Analysis — `v0.7.0-phase3c`)  
+> **Three Scan Modes + Accessibility, Responsive, Cross-Browser & Performance Modules:**
 >
-> - **Demonstration Mode (`Demo Fixtures`):** Permanent controlled single-page fixtures (`/healthy`, `/faulty`, Accessibility Fixtures A/B/D/E + `/a11y/iframes`, Responsive Fixtures A/B/C/D/F, and Cross-Browser Fixtures A–E on `127.0.0.1:4174`).
+> - **Demonstration Mode (`Demo Fixtures`):** Permanent controlled single-page fixtures (`/healthy`, `/faulty`, Accessibility Fixtures A/B/D/E + `/a11y/iframes`, Responsive Fixtures A/B/C/D/F, Cross-Browser Fixtures A–E, and Performance Fixtures A–F & H on `127.0.0.1:4174`).
 > - **Single-Page Website Scan (`Website URL`):** Observational, single-page scanning of authorized public `http://` and `https://` websites protected by a per-run authenticated guard proxy (see [docs/NETWORK_SAFETY.md](./docs/NETWORK_SAFETY.md)).
 > - **Website-Wide Scan (`Site Crawl`):** Bounded sequential breadth-first multi-page crawling with `HEAD → GET` broken-link detection, shared crawl-wide budgets, live progress, cancellation, and startup crash recovery (plus isolated local `/multipage/*`, `/a11y/multipage/` Fixture C, `/responsive/multipage/` Fixture E, `/heavy/`, and `/xb/multipage/` Fixture F).
 > - **Automated Accessibility (`Accessibility`, opt-in):** Locally bundled `axe-core@4.14.1` (`MPL-2.0`, zero CDN, zero popups) checking WCAG 2.0/2.1/2.2 A/AA automated rules + optional best practices, empty/loading/sandboxed iframe guards with distinct frame identity evidence, non-invasive element crop screenshots, cross-page rule grouping, and a manual review checklist. Automated checks never certify full WCAG compliance.
 > - **Responsive & Multi-Viewport Analysis (`Responsive`, opt-in):** Deterministic Chromium-only layout geometry checks across selectable emulated viewports (`desktop` `1280×720`, `tablet` `768×1024`, `mobile` `390×844`, optional `small_mobile` `320×568`, or custom viewport, max `4`/scan), baseline-first crawl scheduling, unified multi-module outcomes, side-by-side screenshots with toggleable read-only SVG overlays, and a page-profile coverage matrix. Never claims physical-device, iPhone, Android, Safari, or real touchscreen compatibility.
 > - **Cross-Browser Compatibility Analysis (`Cross-Browser`, opt-in):** Genuine Playwright-managed desktop **Chromium**, **Firefox**, and **WebKit** (`1280×720 @1x`, `en-US`, `America/New_York`, `light`) sharing the existing guard proxy, `CrawlBudget`, and Chromium baseline reuse, with live availability detection (`GET /api/browsers`, never auto-downloading), side-by-side screenshot comparison, Page × Browser Matrix, and honest engine metrics. Never spoofs user agents or claims physical-device, installed Safari, or all branded release compatibility.
+> - **Website Performance Analysis (`Performance`, opt-in):** Dual-mode **Mode A (Lightweight)** zero-extra-HTTP-request `PerformanceObserver` / `NavigationTiming` / `ResourceTiming` metrics (exact session-window CLS, `longtask`, `TTFB`/`FCP`/`LCP`/`DCL`/`Load`, `INP = null`, never inventing a Lighthouse score) and **Mode B (Detailed Lab Audit)** powered by locally pinned **`lighthouse@13.9.1`** (`Apache-2.0`, `onlyCategories: ['performance']`) guarded by `guard-proxy.ts` + `cdp-guard.ts` with desktop/mobile emulation presets, optional repeats median/range, LH 13 `*-insight` diagnostics, network waterfall, resource breakdown, and bounded filmstrip evidence (`5 MB` cap). Controlled laboratory measurements only — never claims real-user CrUX field data or physical-phone performance.
 
 ## Prerequisites
 
@@ -63,6 +64,7 @@
 | `npm run benchmark:responsive`    | Run 21-case controlled responsive benchmark, 4-way overhead, and 1-vs-3 viewport checks                   |
 | `npm run benchmark:resources`     | Run 11-case scan-planning, accounting, heavy 8-page fixture, and strategy comparison suite                |
 | `npm run benchmark:cross-browser` | Run 22-case cross-browser availability, safety, fixture A–F, accuracy, heavy workload, & resilience suite |
+| `npm run benchmark:performance`   | Run 28-case performance benchmark (Mode A, guarded LH 13, safety, budget, resilience) & workload matrix   |
 | `npm run check`                   | Run `typecheck`, `lint`, `format:check`, `test`, and `build` in sequence                                  |
 | `npm run playwright:install`      | Install Playwright's Chromium binary locally                                                              |
 | `npm run hooks:install`           | Enable the local `.githooks/post-commit` auto-push backup hook                                            |
@@ -106,4 +108,4 @@ This repository includes `.githooks/post-commit`, which automatically pushes eac
 
 - Only test websites you own or have explicit permission to inspect.
 - Website URL and Site Crawl modes require explicit authorization confirmation, enforce an outbound guard proxy blocking loopback/private/link-local/reserved IPv4 & IPv6 targets, restrict methods to `GET`/`HEAD`/`OPTIONS`, and verify TLS certificates strictly.
-- No credentials, API keys, external deployments, or paid services are used in Phase 0–3B.2.1 (`$0.00` spent; `axe-core@4.14.1` is `MPL-2.0`, zero new npm packages added in Phases 3B.1, 3B.1.1, 3B.2, or 3B.2.1).
+- No credentials, API keys, external deployments, or paid services are used in Phase 0–3C (`$0.00` spent; `axe-core@4.14.1` is `MPL-2.0` and `lighthouse@13.9.1` is `Apache-2.0`, both pinned locally with zero CDN/cloud API usage).

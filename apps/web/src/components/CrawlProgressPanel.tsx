@@ -14,6 +14,7 @@ const STAGES: Array<{ id: ExecutionStage; label: string }> = [
   { id: 'link_checking', label: 'Link Check' },
   { id: 'responsive', label: 'Responsive' },
   { id: 'cross_browser', label: 'Cross-Browser' },
+  { id: 'performance', label: 'Performance' },
   { id: 'aggregating', label: 'Aggregate' },
 ];
 

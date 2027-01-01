@@ -43,6 +43,7 @@ export const ModuleOutcomeStatusSchema = z.enum([
   'not_run',
   'passed',
   'issues_found',
+  'opportunity',
   'needs_verification',
   'partial',
   'unavailable',
@@ -54,6 +55,7 @@ export const UnifiedModuleOutcomesSchema = z.object({
   accessibility: ModuleOutcomeStatusSchema.default('not_run'),
   responsive: ModuleOutcomeStatusSchema.default('not_run'),
   crossBrowser: ModuleOutcomeStatusSchema.default('not_run'),
+  performance: ModuleOutcomeStatusSchema.default('not_run'),
   overallOutcome: SiteOutcomeSchema.nullable().default(null),
   overallSummary: z.string().default(''),
 });
@@ -87,6 +89,13 @@ export function computeUnifiedModuleOutcomes(input: {
     uniqueNeedsVerificationGroups: number;
     unattemptedCombinations: number;
     unavailableCombinations?: number;
+  } | null;
+  performance?: {
+    status: 'not_run' | 'completed' | 'partial' | 'skipped' | 'failed' | 'cancelled';
+    opportunityGroupCount: number;
+    needsVerificationCount: number;
+    unattemptedCombinations: number;
+    failedCombinations?: number;
   } | null;
 }): UnifiedModuleOutcomes {
   const coreDiagnostics: ModuleOutcomeStatus =
@@ -149,6 +158,22 @@ export function computeUnifiedModuleOutcomes(input: {
               ? 'needs_verification'
               : 'passed';
 
+  const pf = input.performance ?? null;
+  const performance: ModuleOutcomeStatus =
+    !pf || pf.status === 'not_run'
+      ? 'not_run'
+      : pf.status === 'failed' || pf.status === 'cancelled' || pf.status === 'skipped'
+        ? 'unavailable'
+        : pf.status === 'partial' ||
+            pf.unattemptedCombinations > 0 ||
+            (pf.failedCombinations ?? 0) > 0
+          ? 'partial'
+          : pf.opportunityGroupCount > 0
+            ? 'opportunity'
+            : pf.needsVerificationCount > 0
+              ? 'needs_verification'
+              : 'passed';
+
   if (
     input.executionStatus === 'queued' ||
     input.executionStatus === 'running' ||
@@ -160,6 +185,7 @@ export function computeUnifiedModuleOutcomes(input: {
       accessibility,
       responsive,
       crossBrowser,
+      performance,
       overallOutcome: null,
       overallSummary:
         input.executionStatus === 'queued'
@@ -244,11 +270,26 @@ export function computeUnifiedModuleOutcomes(input: {
     );
   }
 
+  if (performance !== 'not_run') {
+    parts.push(
+      performance === 'passed'
+        ? 'Performance: lab checks completed'
+        : performance === 'opportunity'
+          ? `Performance: ${pf!.opportunityGroupCount} optimization opportunit${pf!.opportunityGroupCount === 1 ? 'y' : 'ies'}`
+          : performance === 'partial'
+            ? 'Performance: partial'
+            : performance === 'needs_verification'
+              ? `Performance: ${pf!.needsVerificationCount} needs verification`
+              : 'Performance: unavailable',
+    );
+  }
+
   return {
     coreDiagnostics,
     accessibility,
     responsive,
     crossBrowser,
+    performance,
     overallOutcome,
     overallSummary: parts.join(' · '),
   };

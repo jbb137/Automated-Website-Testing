@@ -179,6 +179,8 @@ export class CrawlBudget {
     bytesForwarded: number;
     screenshotBytesStored: number;
     maxScreenshotBytes: number;
+    performanceEvidenceBytes?: number;
+    maxPerformanceEvidenceBytes?: number;
   }): ResourceAccounting {
     return {
       topLevelNavigationAttempts: this.topLevelNavigationAttempts,
@@ -200,6 +202,8 @@ export class CrawlBudget {
       maxTransferBytes: this.maxTransferBytes,
       screenshotBytesStored: extra.screenshotBytesStored,
       maxScreenshotBytes: extra.maxScreenshotBytes,
+      performanceEvidenceBytes: extra.performanceEvidenceBytes ?? 0,
+      maxPerformanceEvidenceBytes: extra.maxPerformanceEvidenceBytes ?? 5 * 1024 * 1024,
     };
   }
 }

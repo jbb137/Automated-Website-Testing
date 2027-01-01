@@ -4,6 +4,7 @@ import type { ApiConfig } from './config.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { createBrowsersRouter } from './routes/browsers.js';
 import { createHealthRouter } from './routes/health.js';
+import { createPerformanceRouter } from './routes/performance.js';
 import { createRunsRouter } from './routes/runs.js';
 import { createTargetsRouter } from './routes/targets.js';
 import { RunService, type ScanExecutor } from './services/run-service.js';
@@ -64,6 +65,7 @@ export function createApiApp(config: ApiConfig, dependencies: AppDependencies = 
 
   app.use('/api/health', createHealthRouter(config, runService));
   app.use('/api/browsers', createBrowsersRouter());
+  app.use('/api/performance', createPerformanceRouter());
   app.use('/api/targets', createTargetsRouter());
   app.use('/api/runs', createRunsRouter(runService));
 

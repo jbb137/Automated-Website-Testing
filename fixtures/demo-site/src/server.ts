@@ -6,6 +6,7 @@ import { createAccessibilityFixtureHandler } from './accessibility.js';
 import { createCrossBrowserFixtureHandler } from './cross-browser.js';
 import { createHeavyFixtureHandler } from './heavy.js';
 import { createMultiPageFixtureHandler } from './multipage.js';
+import { createPerformanceFixtureHandler } from './performance.js';
 import { createResponsiveFixtureHandler } from './responsive.js';
 
 const MIME_TYPES: Record<string, string> = {
@@ -84,6 +85,7 @@ function handleRequest(
   responsiveHandler: ReturnType<typeof createResponsiveFixtureHandler>['handle'],
   heavyHandler: ReturnType<typeof createHeavyFixtureHandler>['handle'],
   crossBrowserHandler: ReturnType<typeof createCrossBrowserFixtureHandler>['handle'],
+  performanceHandler: ReturnType<typeof createPerformanceFixtureHandler>['handle'],
   req: IncomingMessage,
   res: ServerResponse,
 ): void {
@@ -117,6 +119,10 @@ function handleRequest(
   }
 
   if (crossBrowserHandler(req, res, requestUrl)) {
+    return;
+  }
+
+  if (performanceHandler(req, res, requestUrl)) {
     return;
   }
 
@@ -180,6 +186,7 @@ export async function startDemoSiteServer(
   const responsiveFixture = createResponsiveFixtureHandler();
   const heavyFixture = createHeavyFixtureHandler();
   const crossBrowserFixture = createCrossBrowserFixtureHandler();
+  const performanceFixture = createPerformanceFixtureHandler();
 
   const server = createServer((req, res) => {
     handleRequest(
@@ -189,6 +196,7 @@ export async function startDemoSiteServer(
       responsiveFixture.handle,
       heavyFixture.handle,
       crossBrowserFixture.handle,
+      performanceFixture.handle,
       req,
       res,
     );

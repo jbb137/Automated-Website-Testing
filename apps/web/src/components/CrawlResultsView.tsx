@@ -29,6 +29,7 @@ import {
 import { AccessibilityResultsView } from './AccessibilityResultsView.js';
 import { CrossBrowserResultsView } from './CrossBrowserResultsView.js';
 import { FindingGroupsList } from './FindingGroupsList.js';
+import { PerformanceResultsView } from './PerformanceResultsView.js';
 import { ResponsiveResultsView } from './ResponsiveResultsView.js';
 import { ScanPlanPanel } from './ScanPlanPanel.js';
 import { FindingsList } from './FindingsList.js';
@@ -39,7 +40,8 @@ interface CrawlResultsViewProps {
   isRunning: boolean;
 }
 
-type CrawlTab = 'pages' | 'links' | 'findings' | 'accessibility' | 'responsive' | 'cross-browser';
+type CrawlTab =
+  'pages' | 'links' | 'findings' | 'accessibility' | 'responsive' | 'cross-browser' | 'performance';
 type PageFilter = 'all' | 'issues' | 'passed' | 'inconclusive' | 'blocked';
 type PageSort = 'order' | 'url' | 'status' | 'issues' | 'duration';
 type LinkFilter =
@@ -482,6 +484,21 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
             {run.crossBrowserSummary.uniqueDetectedIssueGroups === 1 ? '' : 's'})
           </button>
         )}
+        {run.performanceSummary && run.performanceSummary.status !== 'not_run' && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'performance'}
+            onClick={() => setActiveTab('performance')}
+            className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              activeTab === 'performance'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            Performance ({run.performanceSummary.opportunityGroupCount} opp)
+          </button>
+        )}
       </div>
 
       {/* PAGES TAB */}
@@ -847,6 +864,11 @@ export function CrawlResultsView({ run, isRunning }: CrawlResultsViewProps) {
       {/* CROSS-BROWSER TAB */}
       {activeTab === 'cross-browser' && (
         <CrossBrowserResultsView run={run} isRunning={isActivelyRunning} />
+      )}
+
+      {/* PERFORMANCE TAB */}
+      {activeTab === 'performance' && (
+        <PerformanceResultsView run={run} isRunning={isActivelyRunning} />
       )}
 
       {/* INDIVIDUAL CRAWLED PAGE DETAIL MODAL */}

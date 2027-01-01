@@ -8,6 +8,7 @@ import type {
   DemoTarget,
   DemoTargetId,
   MultiPageFixtureId,
+  PerformanceConfig,
   ResponsiveConfig,
   RunRecord,
   ScanLimitsSnapshot,
@@ -18,6 +19,7 @@ import { CrawlProgressPanel } from '../components/CrawlProgressPanel.js';
 import { CrawlResultsView } from '../components/CrawlResultsView.js';
 import { CrossBrowserResultsView } from '../components/CrossBrowserResultsView.js';
 import { FindingsList } from '../components/FindingsList.js';
+import { PerformanceResultsView } from '../components/PerformanceResultsView.js';
 import { ResponsiveResultsView } from '../components/ResponsiveResultsView.js';
 import { ResultsOverview } from '../components/ResultsOverview.js';
 import { RunStatusBanner } from '../components/RunStatusBanner.js';
@@ -46,6 +48,8 @@ interface ScanWorkspaceProps {
   onResponsiveConfigChange: (config: ResponsiveConfig) => void;
   crossBrowserConfig: CrossBrowserConfig;
   onCrossBrowserConfigChange: (config: CrossBrowserConfig) => void;
+  performanceConfig: PerformanceConfig;
+  onPerformanceConfigChange: (config: PerformanceConfig) => void;
   browserAvailability: BrowserEngineAvailability[];
   scanPlan: ScanPlanRequest;
   onScanPlanChange: (plan: ScanPlanRequest) => void;
@@ -90,6 +94,8 @@ export function ScanWorkspace({
   onResponsiveConfigChange,
   crossBrowserConfig,
   onCrossBrowserConfigChange,
+  performanceConfig,
+  onPerformanceConfigChange,
   browserAvailability,
   scanPlan,
   onScanPlanChange,
@@ -112,7 +118,7 @@ export function ScanWorkspace({
   loadingTargets,
 }: ScanWorkspaceProps) {
   const [singlePageTab, setSinglePageTab] = useState<
-    'diagnostics' | 'accessibility' | 'responsive' | 'cross-browser'
+    'diagnostics' | 'accessibility' | 'responsive' | 'cross-browser' | 'performance'
   >('diagnostics');
   const screenshotArtifact =
     activeRun?.artifacts.find((artifact) => artifact.kind === 'screenshot') ?? null;
@@ -128,6 +134,10 @@ export function ScanWorkspace({
     activeRun?.crossBrowserSummary !== null &&
     activeRun?.crossBrowserSummary !== undefined &&
     activeRun.crossBrowserSummary.status !== 'not_run';
+  const hasPerfResults =
+    activeRun?.performanceSummary !== null &&
+    activeRun?.performanceSummary !== undefined &&
+    activeRun.performanceSummary.status !== 'not_run';
 
   return (
     <div className="space-y-5">
@@ -187,6 +197,8 @@ export function ScanWorkspace({
           onResponsiveConfigChange={onResponsiveConfigChange}
           crossBrowserConfig={crossBrowserConfig}
           onCrossBrowserConfigChange={onCrossBrowserConfigChange}
+          performanceConfig={performanceConfig}
+          onPerformanceConfigChange={onPerformanceConfigChange}
           browserAvailability={browserAvailability}
           scanPlan={scanPlan}
           onScanPlanChange={onScanPlanChange}
@@ -240,7 +252,7 @@ export function ScanWorkspace({
             onCancel={isScanning ? onCancelScan : undefined}
             isCancelling={isCancelling}
           />
-          {(hasA11yResults || hasRespResults || hasXbResults) && (
+          {(hasA11yResults || hasRespResults || hasXbResults || hasPerfResults) && (
             <div
               role="tablist"
               aria-label="Single-page results view"
@@ -313,6 +325,21 @@ export function ScanWorkspace({
                   )
                 </button>
               )}
+              {hasPerfResults && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={singlePageTab === 'performance'}
+                  onClick={() => setSinglePageTab('performance')}
+                  className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                    singlePageTab === 'performance'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  Performance ({activeRun.performanceSummary?.opportunityGroupCount ?? 0} opp)
+                </button>
+              )}
             </div>
           )}
           {hasA11yResults && singlePageTab === 'accessibility' ? (
@@ -321,6 +348,8 @@ export function ScanWorkspace({
             <ResponsiveResultsView run={activeRun} isRunning={isScanning} />
           ) : hasXbResults && singlePageTab === 'cross-browser' ? (
             <CrossBrowserResultsView run={activeRun} isRunning={isScanning} />
+          ) : hasPerfResults && singlePageTab === 'performance' ? (
+            <PerformanceResultsView run={activeRun} isRunning={isScanning} />
           ) : (
             <>
               <ResultsOverview run={activeRun} />

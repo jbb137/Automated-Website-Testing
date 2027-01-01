@@ -20,6 +20,13 @@ export const DemoTargetIdSchema = z.enum([
   'xb-resource-fault-demo',
   'xb-legit-diff-demo',
   'xb-mixed-demo',
+  'perf-healthy-demo',
+  'perf-heavy-demo',
+  'perf-delayed-demo',
+  'perf-blocking-demo',
+  'perf-cls-demo',
+  'perf-mixed-demo',
+  'perf-policy-blocked-demo',
 ]);
 export type DemoTargetId = z.infer<typeof DemoTargetIdSchema>;
 
@@ -34,6 +41,7 @@ export const DemoTargetSchema = z.object({
   isAccessibilityFixture: z.boolean().optional(),
   isResponsiveFixture: z.boolean().optional(),
   isCrossBrowserFixture: z.boolean().optional(),
+  isPerformanceFixture: z.boolean().optional(),
 });
 
 export type DemoTarget = z.infer<typeof DemoTargetSchema>;
@@ -237,6 +245,93 @@ export const DEMO_TARGETS: readonly DemoTarget[] = [
     isAccessibilityFixture: true,
     isResponsiveFixture: true,
     isCrossBrowserFixture: true,
+  },
+  {
+    id: 'perf-healthy-demo',
+    name: 'Healthy Performance Site (Fixture A)',
+    description:
+      'Minimal local page with small HTML/CSS/JS, sized SVG assets, and stable layout for baseline timing measurements.',
+    path: '/perf/healthy',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary:
+      'Valid lightweight/lab measurements with 0 major intentional performance issues (no exact score 100 assertion).',
+    isControlledFixture: true,
+    isPerformanceFixture: true,
+  },
+  {
+    id: 'perf-heavy-demo',
+    name: 'Resource-Heavy Page (Fixture B)',
+    description:
+      'Controlled local page with oversized image bytes, large CSS/JS payloads, and multiple local subresource requests.',
+    path: '/perf/heavy',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary:
+      'Accurate resource breakdown and evidence-supported optimization opportunities (not core defects).',
+    isControlledFixture: true,
+    isPerformanceFixture: true,
+  },
+  {
+    id: 'perf-delayed-demo',
+    name: 'Delayed Loading Page (Fixture C)',
+    description:
+      'Controlled local page with bounded server delay (~450ms) on an asset and document response.',
+    path: '/perf/delayed',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary:
+      'Delay visible in TTFB/LCP and network waterfall timeline without fabricated unrelated defects.',
+    isControlledFixture: true,
+    isPerformanceFixture: true,
+  },
+  {
+    id: 'perf-blocking-demo',
+    name: 'Main-Thread Blocking Page (Fixture D)',
+    description:
+      'Controlled local page running a bounded synchronous JS long task (~220ms) during load.',
+    path: '/perf/blocking',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary:
+      'Measurable long-task count/duration and lab TBT; INP remains explicitly not measured.',
+    isControlledFixture: true,
+    isPerformanceFixture: true,
+  },
+  {
+    id: 'perf-cls-demo',
+    name: 'Layout Instability Page (Fixture E)',
+    description:
+      'Controlled local page inserting an unsized banner post-render to trigger deterministic layout shifts.',
+    path: '/perf/cls',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary:
+      'Measurable session-window CLS and affected element shift observations.',
+    isControlledFixture: true,
+    isPerformanceFixture: true,
+  },
+  {
+    id: 'perf-mixed-demo',
+    name: 'Mixed 5-Module Demo (Fixture F)',
+    description:
+      'Combines core diagnostic faults, accessibility violations, mobile overflow, Firefox-only JS fault, and performance inefficiencies.',
+    path: '/perf/mixed',
+    expectedOutcome: 'issues_found',
+    expectedFindingsSummary:
+      'All 5 modules report findings independently under a unified outcome without duplicate counting.',
+    isControlledFixture: true,
+    isAccessibilityFixture: true,
+    isResponsiveFixture: true,
+    isCrossBrowserFixture: true,
+    isPerformanceFixture: true,
+  },
+  {
+    id: 'perf-policy-blocked-demo',
+    name: 'Scanner-Influenced Performance (Fixture H)',
+    description:
+      'Controlled local page issuing a blocked POST telemetry call to verify policy attribution and qualified provenance.',
+    path: '/perf/policy-blocked',
+    expectedOutcome: 'passed',
+    expectedFindingsSummary:
+      'Blocked POST attributed as scan limitation with qualified provenance, never a website perf defect.',
+    isControlledFixture: true,
+    isPerformanceFixture: true,
   },
 ] as const;
 

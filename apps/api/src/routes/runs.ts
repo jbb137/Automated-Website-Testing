@@ -32,6 +32,7 @@ export function createRunsRouter(runService: RunService): Router {
         parsed.responsive,
         parsed.scanPlan,
         parsed.crossBrowser,
+        parsed.performance,
       );
       res.status(202).json(run);
       return;
@@ -45,6 +46,7 @@ export function createRunsRouter(runService: RunService): Router {
           parsed.responsive,
           parsed.scanPlan,
           parsed.crossBrowser,
+          parsed.performance,
         );
         res.status(202).json(run);
         return;
@@ -57,6 +59,7 @@ export function createRunsRouter(runService: RunService): Router {
         parsed.responsive,
         parsed.scanPlan,
         parsed.crossBrowser,
+        parsed.performance,
       );
       res.status(202).json(run);
       return;
@@ -65,12 +68,14 @@ export function createRunsRouter(runService: RunService): Router {
     const responsive = 'responsive' in parsed ? parsed.responsive : undefined;
     const scanPlan = 'scanPlan' in parsed ? parsed.scanPlan : undefined;
     const crossBrowser = 'crossBrowser' in parsed ? parsed.crossBrowser : undefined;
+    const performance = 'performance' in parsed ? parsed.performance : undefined;
     const run = await runService.startDemoRun(
       parsed.targetId,
       accessibility,
       responsive,
       scanPlan,
       crossBrowser,
+      performance,
     );
     res.status(202).json(run);
   });
@@ -186,6 +191,27 @@ export function createRunsRouter(runService: RunService): Router {
         404,
         'CROSS_BROWSER_NOT_FOUND',
         `Cross-browser results were not found for run ${runId}.`,
+      );
+    }
+    res.status(200).json(payload);
+  });
+
+  router.get('/:runId/performance', async (req, res) => {
+    const runId = parseUuidParam(req.params.runId, 'runId');
+    const payload = await runService.getPerformanceReport(runId, {
+      profile: typeof req.query.profile === 'string' ? req.query.profile : undefined,
+      category: typeof req.query.category === 'string' ? req.query.category : undefined,
+      classification:
+        typeof req.query.classification === 'string' ? req.query.classification : undefined,
+      severity: typeof req.query.severity === 'string' ? req.query.severity : undefined,
+      page: typeof req.query.page === 'string' ? req.query.page : undefined,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+    });
+    if (!payload) {
+      throw new HttpError(
+        404,
+        'PERFORMANCE_NOT_FOUND',
+        `Performance results were not found for run ${runId}.`,
       );
     }
     res.status(200).json(payload);

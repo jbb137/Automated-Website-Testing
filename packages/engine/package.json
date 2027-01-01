@@ -16,6 +16,7 @@
   "dependencies": {
     "@sitelens/shared": "0.1.0",
     "axe-core": "4.14.1",
+    "lighthouse": "13.9.1",
     "playwright": "1.66.1"
   }
 }

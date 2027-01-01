@@ -80,7 +80,12 @@ This roadmap outlines the phased evolution of SiteLens QA from a local foundatio
 - Engine-independent `requestRecords` outcome attribution (`WeakMap<object>` from `browser-guard.ts` → `network-failures.ts`) normalizing browser-specific failure strings (`net::ERR_FAILED`, `NS_ERROR_FAILURE`, `Blocked by Web Inspector`, etc.) by attributed outcome rather than string suppression.
 - Conservative `Needs Verification` classification for ambiguous allowed transport errors, honest `not_observed` vs. HTTP `200` comparison outcomes, explicit `shared_across_engines` vs. `browser_specific` separation (`isDuplicateOfCore`), clarified Accessibility skipped-frame partial wording, `/xb/policy-blocked`, `/xb/ambiguous-transport`, `/xb/conditional-asset` fixtures, and `22/22` cross-browser benchmark suite.
 
-## Phase 3C+ — SQLite Persistence, Projects & Performance _(Next)_
+## Phase 3C — Website Performance Analysis _(Current)_
+
+- Dual-mode performance inspection: **Mode A (Lightweight)** zero-extra-HTTP-request `PerformanceObserver` / `NavigationTiming` / `ResourceTiming` collector reusing primary Chromium navigation (session-window CLS, `longtask`, `TTFB`/`FCP`/`LCP`/`DCL`/`Load`, `INP = null`, no fabricated score) + **Mode B (Detailed Lab Audit)** using locally pinned **`lighthouse@13.9.1`** (`Apache-2.0`, `onlyCategories: ['performance']`) guarded by `guard-proxy.ts` (WebSocket `upgrade` hardening) and `cdp-guard.ts` (`Fetch.enable` Request+Response, popup/download/WS blocking, `429` stop, shared `CrawlBudget`, `5 MB` filmstrip evidence cap).
+- LH 13 `*-insight` audit mapping, `'opportunity'` module outcome (never turning passing core scans into `issues_found`), `perf_<16hex>` opportunity grouping with **max (never summed)** savings, Fixtures A–F & H (`/perf/*`), `GET /api/performance/status`, `GET /api/runs/:runId/performance`, active **Performance** sidebar module (6 tabs), and `npm run benchmark:performance` (`28/28`).
+
+## Phase 3D+ — SQLite Persistence & Saved Projects _(Next)_
 
 - Swap `JsonRunRepository` for SQLite behind `RunRepository` (preserving zero-cost local execution).
 - Saved Projects and reusable scan configurations.

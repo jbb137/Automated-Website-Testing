@@ -147,6 +147,8 @@ const FAULTY_RUN: RunRecord = {
   responsiveSummary: null,
   crossBrowserConfig: null,
   crossBrowserSummary: null,
+  performanceConfig: null,
+  performanceSummary: null,
   overallOutcome: 'issues_found',
   moduleOutcomes: null,
   moduleResults: [],

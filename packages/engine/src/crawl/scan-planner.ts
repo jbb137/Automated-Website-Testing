@@ -9,6 +9,7 @@ import {
   type CrossBrowserConfig,
   type ModuleCoverageConfig,
   type ModuleCoverageSummary,
+  type PerformanceConfig,
   type ResolvedScanPlan,
   type ResponsiveConfig,
   type ScanPlanRequest,
@@ -33,6 +34,7 @@ export interface PlanResolutionResult {
   accessibilityCoverage: ModuleCoverageConfig;
   responsiveCoverage: ModuleCoverageConfig;
   crossBrowserCoverage: ModuleCoverageConfig;
+  performanceCoverage: ModuleCoverageConfig;
 }
 
 /**
@@ -45,6 +47,7 @@ export function resolveScanPlan(input: {
   accessibilityEnabled: boolean;
   responsive?: ResponsiveConfig;
   crossBrowser?: CrossBrowserConfig;
+  performance?: PerformanceConfig;
   scanPlanRequest?: ScanPlanRequest;
   isDemoFixture?: boolean;
   limitsOverride?: Partial<CrawlLimitsSnapshot>;
@@ -88,6 +91,12 @@ export function resolveScanPlan(input: {
       ? { ...defaults.crossBrowserCoverage }
       : { mode: 'all_eligible', maxSelectedPages: crawlLimits.maxPagesAttempted, selectedUrls: [] };
 
+  const perfCoverage: ModuleCoverageConfig = input.scanPlanRequest?.performanceCoverage
+    ? { ...input.scanPlanRequest.performanceCoverage }
+    : hasExplicitStrategy
+      ? { ...defaults.performanceCoverage }
+      : { mode: 'all_eligible', maxSelectedPages: crawlLimits.maxPagesAttempted, selectedUrls: [] };
+
   const respEnabled = Boolean(input.responsive?.enabled);
   const profiles =
     respEnabled && input.responsive ? resolveResponsiveProfiles(input.responsive) : [];
@@ -95,6 +104,14 @@ export function resolveScanPlan(input: {
   const xbEnabled = Boolean(input.crossBrowser?.enabled);
   const xbEngines =
     xbEnabled && input.crossBrowser ? [...input.crossBrowser.engines] : [...ALL_BROWSER_ENGINES];
+
+  const perfEnabled = Boolean(input.performance?.enabled);
+  const perfMode = input.performance?.mode ?? 'lightweight';
+  const perfProfiles =
+    perfEnabled && input.performance
+      ? [...input.performance.profiles]
+      : [...defaults.performanceDefaultProfiles];
+  const perfRepeats = perfEnabled && input.performance ? input.performance.repeats : 1;
 
   const prioritizeSecondaryBudget =
     input.scanPlanRequest?.prioritizeSecondaryBudget ?? hasExplicitStrategy;
@@ -105,6 +122,7 @@ export function resolveScanPlan(input: {
     checkBrokenLinks: input.config.checkBrokenLinks,
     responsiveEnabled: respEnabled,
     crossBrowserEnabled: xbEnabled,
+    performanceEnabled: perfEnabled && perfMode === 'detailed',
     prioritizeSecondaryBudget,
   });
 
@@ -113,6 +131,7 @@ export function resolveScanPlan(input: {
   if (input.config.checkBrokenLinks) executionOrder.push('link_checking');
   if (respEnabled) executionOrder.push('responsive');
   if (xbEnabled) executionOrder.push('cross_browser');
+  if (perfEnabled) executionOrder.push('performance');
   executionOrder.push('aggregating');
 
   const scanPlan: ResolvedScanPlan = {
@@ -134,6 +153,11 @@ export function resolveScanPlan(input: {
     crossBrowserCoverage: xbCoverage,
     crossBrowserEngines: xbEngines,
     crossBrowserCaptureScreenshots: Boolean(input.crossBrowser?.captureScreenshots ?? true),
+    performanceEnabled: perfEnabled,
+    performanceMode: perfMode,
+    performanceCoverage: perfCoverage,
+    performanceProfiles: perfProfiles,
+    performanceRepeats: perfRepeats,
     maxRequests: crawlLimits.maxRequests,
     maxTransferBytes: crawlLimits.maxTransferBytes,
     maxCrawlDurationMs: crawlLimits.maxCrawlDurationMs,
@@ -150,6 +174,7 @@ export function resolveScanPlan(input: {
     accessibilityCoverage: a11yCoverage,
     responsiveCoverage: respCoverage,
     crossBrowserCoverage: xbCoverage,
+    performanceCoverage: perfCoverage,
   };
 }
 

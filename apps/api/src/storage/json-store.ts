@@ -8,6 +8,7 @@ import {
   CrawlLinksPayloadSchema,
   CrawlPageRecordSchema,
   CrossBrowserRunPayloadSchema,
+  PerformanceRunPayloadSchema,
   ResponsiveRunPayloadSchema,
   RunRecordSchema,
   UuidSchema,
@@ -18,6 +19,7 @@ import {
   type CrawlLinksPayload,
   type CrawlPageRecord,
   type CrossBrowserRunPayload,
+  type PerformanceRunPayload,
   type ResponsiveRunPayload,
   type RunRecord,
   type RunSummary,
@@ -326,6 +328,33 @@ export class JsonRunRepository implements RunRepository {
     }
     const raw = await readFile(targetPath, 'utf8');
     return CrossBrowserRunPayloadSchema.parse(JSON.parse(raw));
+  }
+
+  async savePerformanceReport(payload: PerformanceRunPayload): Promise<void> {
+    assertSafeUuid(payload.runId, 'runId');
+    const validated = PerformanceRunPayloadSchema.parse(payload);
+    await this.enqueueWrite(`${validated.runId}:performance`, async () => {
+      await this.ensureDirectories();
+      const dir = this.resolveSafeChild(this.crawlPagesDir, validated.runId);
+      await mkdir(dir, { recursive: true });
+      const targetPath = this.resolveSafeChild(
+        this.crawlPagesDir,
+        validated.runId,
+        'performance.json',
+      );
+      await this.writeJsonAtomic(targetPath, validated);
+    });
+  }
+
+  async getPerformanceReport(runId: string): Promise<PerformanceRunPayload | null> {
+    assertSafeUuid(runId, 'runId');
+    await this.ensureDirectories();
+    const targetPath = this.resolveSafeChild(this.crawlPagesDir, runId, 'performance.json');
+    if (!existsSync(targetPath)) {
+      return null;
+    }
+    const raw = await readFile(targetPath, 'utf8');
+    return PerformanceRunPayloadSchema.parse(JSON.parse(raw));
   }
 
   async saveScreenshotArtifact(input: SaveScreenshotInput): Promise<ArtifactMetadata> {

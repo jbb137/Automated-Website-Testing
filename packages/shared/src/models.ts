@@ -27,6 +27,7 @@ import {
   SiteOutcomeSchema,
 } from './models-primitives.js';
 import { CrossBrowserConfigSchema, CrossBrowserSummarySchema } from './cross-browser.js';
+import { PerformanceConfigSchema, PerformanceSummarySchema } from './performance.js';
 import { ResponsiveConfigSchema, ResponsiveSummarySchema } from './responsive.js';
 import {
   ModuleCoverageSummarySchema,
@@ -322,6 +323,8 @@ export const RunRecordSchema = z.object({
   responsiveSummary: ResponsiveSummarySchema.nullable().default(null),
   crossBrowserConfig: CrossBrowserConfigSchema.nullable().default(null),
   crossBrowserSummary: CrossBrowserSummarySchema.nullable().default(null),
+  performanceConfig: PerformanceConfigSchema.nullable().default(null),
+  performanceSummary: PerformanceSummarySchema.nullable().default(null),
   overallOutcome: SiteOutcomeSchema.nullable().default(null),
   moduleOutcomes: UnifiedModuleOutcomesSchema.nullable().default(null),
   moduleResults: z.array(TestModuleResultSchema).default([]),
@@ -362,6 +365,7 @@ export const RunSummarySchema = z.object({
   accessibilitySummary: AccessibilitySummarySchema.nullable().default(null),
   responsiveSummary: ResponsiveSummarySchema.nullable().default(null),
   crossBrowserSummary: CrossBrowserSummarySchema.nullable().default(null),
+  performanceSummary: PerformanceSummarySchema.nullable().default(null),
   overallOutcome: SiteOutcomeSchema.nullable().default(null),
   moduleOutcomes: UnifiedModuleOutcomesSchema.nullable().default(null),
   scanStrategy: ScanStrategyIdSchema.nullable().default(null),
@@ -380,6 +384,7 @@ export const DemoRunRequestSchema = z
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
     crossBrowser: CrossBrowserConfigSchema.optional(),
+    performance: PerformanceConfigSchema.optional(),
     scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
@@ -392,6 +397,7 @@ export const ExternalUrlRunRequestSchema = z
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
     crossBrowser: CrossBrowserConfigSchema.optional(),
+    performance: PerformanceConfigSchema.optional(),
     scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
@@ -412,6 +418,7 @@ export const CrawlExternalRunRequestSchema = z
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
     crossBrowser: CrossBrowserConfigSchema.optional(),
+    performance: PerformanceConfigSchema.optional(),
     scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
@@ -431,6 +438,7 @@ export const CrawlFixtureRunRequestSchema = z
     accessibility: AccessibilityConfigSchema.optional(),
     responsive: ResponsiveConfigSchema.optional(),
     crossBrowser: CrossBrowserConfigSchema.optional(),
+    performance: PerformanceConfigSchema.optional(),
     scanPlan: ScanPlanRequestSchema.optional(),
   })
   .strict();
@@ -556,6 +564,7 @@ export function toRunSummary(run: RunRecord): RunSummary {
     accessibilitySummary: run.accessibilitySummary ?? null,
     responsiveSummary: run.responsiveSummary ?? null,
     crossBrowserSummary: run.crossBrowserSummary ?? null,
+    performanceSummary: run.performanceSummary ?? null,
     overallOutcome: run.overallOutcome ?? run.siteOutcome,
     moduleOutcomes: run.moduleOutcomes ?? null,
     scanStrategy: run.scanPlanRequested?.strategy ?? null,

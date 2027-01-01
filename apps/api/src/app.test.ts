@@ -57,7 +57,7 @@ describe('@sitelens/api integration', () => {
     expect(health.body.activeRunId).toBeNull();
 
     const targets = await request(app).get('/api/targets').expect(200);
-    expect(targets.body.targets).toHaveLength(17);
+    expect(targets.body.targets).toHaveLength(24);
     expect(targets.body.targets.map((t: { id: string }) => t.id)).toEqual([
       'healthy-demo',
       'faulty-demo',
@@ -76,6 +76,13 @@ describe('@sitelens/api integration', () => {
       'xb-resource-fault-demo',
       'xb-legit-diff-demo',
       'xb-mixed-demo',
+      'perf-healthy-demo',
+      'perf-heavy-demo',
+      'perf-delayed-demo',
+      'perf-blocking-demo',
+      'perf-cls-demo',
+      'perf-mixed-demo',
+      'perf-policy-blocked-demo',
     ]);
   });
 
@@ -826,6 +833,83 @@ describe('@sitelens/api integration', () => {
     expect(wk404?.affectedEngines).toEqual(['webkit']);
     expect(wk404?.affectedPageCount).toBe(1);
 
+    await runService.waitForIdle();
+  }, 60_000);
+
+  it('serves /api/performance/status, runs Phase 3C lightweight & detailed audits, persists and filters results', async () => {
+    const perfDir = join(tempDataDir, 'perf-api-flow');
+    const config = loadApiConfig({
+      demoSiteOrigin: demoSite.origin,
+      dataDir: perfDir,
+    });
+    const { app, runService } = createApiApp(config);
+
+    // 1. Lighthouse availability probe
+    const statusRes = await request(app).get('/api/performance/status').expect(200);
+    expect(statusRes.body.available).toBe(true);
+    expect(statusRes.body.lighthouseVersion).toBe('13.9.1');
+
+    // 2. Lightweight Fixture B (/perf/heavy)
+    const startLw = await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'demo',
+        targetId: 'perf-heavy-demo',
+        performance: {
+          enabled: true,
+          mode: 'lightweight',
+          profiles: ['desktop'],
+          repeats: 1,
+          captureEvidence: false,
+        },
+      })
+      .expect(202);
+    const lwDone = await pollUntilTerminal(app, startLw.body.id);
+    expect(lwDone.executionStatus).toBe('completed');
+    expect(lwDone.performanceSummary?.mode).toBe('lightweight');
+    expect(lwDone.performanceSummary?.singlePageScore).toBeNull();
+    expect(lwDone.performanceSummary?.primaryNavigationsReused).toBe(1);
+    expect(lwDone.performanceSummary?.additionalAuditNavigations).toBe(0);
+
+    const lwPayload = await request(app).get(`/api/runs/${lwDone.id}/performance`).expect(200);
+    expect(lwPayload.body.cells).toHaveLength(1);
+    expect(lwPayload.body.cells[0].resourceBreakdown.image.transferBytes).toBeGreaterThan(
+      200 * 1024,
+    );
+
+    const filteredImages = await request(app)
+      .get(`/api/runs/${lwDone.id}/performance?category=images`)
+      .expect(200);
+    expect(filteredImages.body.groups.length).toBeGreaterThanOrEqual(1);
+
+    // Path traversal guard
+    await request(app).get('/api/runs/..%2Fsecret/performance').expect(400);
+
+    // 3. Detailed guarded Lighthouse desktop audit on Fixture A (/perf/healthy)
+    const startDet = await request(app)
+      .post('/api/runs')
+      .send({
+        mode: 'demo',
+        targetId: 'perf-healthy-demo',
+        performance: {
+          enabled: true,
+          mode: 'detailed',
+          profiles: ['desktop'],
+          repeats: 1,
+          captureEvidence: true,
+        },
+      })
+      .expect(202);
+    const detDone = await pollUntilTerminal(app, startDet.body.id);
+    expect(detDone.executionStatus).toBe('completed');
+    expect(detDone.performanceSummary?.lighthouseVersion).toBe('13.9.1');
+    expect(detDone.performanceSummary?.singlePageScore).not.toBeNull();
+
+    // Verify RunRecord reopens from history cleanly
+    const reopened = await request(app).get(`/api/runs/${detDone.id}`).expect(200);
+    expect(reopened.body.performanceSummary?.singlePageScore).toBe(
+      detDone.performanceSummary?.singlePageScore,
+    );
     await runService.waitForIdle();
   }, 60_000);
 });

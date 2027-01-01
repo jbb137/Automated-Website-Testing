@@ -29,6 +29,10 @@ import {
   type Finding,
   type InspectionCoverage,
   type PageLoadSummary,
+  type PerformanceConfig,
+  type PerformancePageProfileCell,
+  type PerformanceRunPayload,
+  type PerformanceSummary,
   type RedirectHop,
   type RenderSignals,
   type ResponsiveConfig,
@@ -55,6 +59,16 @@ import {
   runCrossBrowserEnginePage,
   type CrossBrowserBaselineSnapshot,
 } from './cross-browser/index.js';
+import {
+  LIGHTWEIGHT_PERF_INIT_SCRIPT,
+  buildPerformanceRunPayload,
+  collectLightweightPerformanceCell,
+  createPerformanceEvidenceBudget,
+  detectPerformanceAvailability,
+  performanceSummaryToModuleResult,
+  runGuardedLighthouseAudit,
+  type RawLighthouseOpportunity,
+} from './performance/index.js';
 import {
   accessibilitySummaryToModuleResult,
   buildAccessibilityRunPayload,
@@ -123,6 +137,8 @@ export interface EngineRunInput {
   crossBrowser?: CrossBrowserConfig;
   crossBrowserTimeoutMs?: number;
   crossBrowserObservationMs?: number;
+  performance?: PerformanceConfig;
+  performanceAuditTimeoutMs?: number;
   abortSignal?: AbortSignal;
   onStep?: (step: string) => void;
   /** Internal testing hooks for verifying engine-error, DNS, and cleanup paths. */
@@ -166,6 +182,9 @@ export interface EngineRunResult {
   crossBrowserSummary: CrossBrowserSummary | null;
   crossBrowserPrimaryBaseline: CrossBrowserBaselineSnapshot | null;
   crossBrowserScreenshots: CapturedScreenshot[];
+  performancePayload: PerformanceRunPayload | null;
+  performanceSummary: PerformanceSummary | null;
+  performanceLightweightCell: PerformancePageProfileCell | null;
   overallOutcome: SiteOutcome | null;
   moduleOutcomes: UnifiedModuleOutcomes | null;
   moduleResults: TestModuleResult[];
@@ -258,6 +277,7 @@ export interface SharedBrowserInspectionInput {
   responsiveSettleDelayMs?: number;
   responsiveScreenshotBudget?: ResponsiveScreenshotBudget;
   collectCrossBrowserBaseline?: boolean;
+  collectLightweightPerformance?: boolean;
   executeAxeOverride?: () => Promise<AxeResults>;
   modules?: CheckModule[];
   lookupFn?: DnsLookupFn;
@@ -302,6 +322,7 @@ export async function inspectPageInBrowser(
     elementScreenshots: CapturedScreenshot[];
     responsivePrimaryBundle: ResponsiveCellBundle | null;
     crossBrowserPrimaryBaseline: CrossBrowserBaselineSnapshot | null;
+    performanceLightweightCell: PerformancePageProfileCell | null;
   } = {
     browserContext: null,
     page: null,
@@ -311,6 +332,7 @@ export async function inspectPageInBrowser(
     elementScreenshots: [],
     responsivePrimaryBundle: null,
     crossBrowserPrimaryBaseline: null,
+    performanceLightweightCell: null,
   };
   let pageSummary = emptyPageSummary(input.targetUrl);
   let renderSignals: RenderSignals | null = null;
@@ -326,6 +348,9 @@ export async function inspectPageInBrowser(
     });
 
     resources.page = await resources.browserContext.newPage();
+    if (input.collectLightweightPerformance) {
+      await resources.page.addInitScript(LIGHTWEIGHT_PERF_INIT_SCRIPT);
+    }
     resources.page.on('request', (req) => {
       const u = req.url();
       if (u.startsWith('http://') || u.startsWith('https://')) {
@@ -548,6 +573,25 @@ export async function inspectPageInBrowser(
         context.requestRecords,
       );
     }
+
+    if (input.collectLightweightPerformance && resources.page && !input.abortSignal?.aborted) {
+      let pageOrigin: string;
+      try {
+        pageOrigin = new URL(pageSummary.finalUrl ?? input.targetUrl).origin;
+      } catch {
+        pageOrigin = '';
+      }
+      const policyBlockedCount = context.policyEvents.length;
+      resources.performanceLightweightCell = await collectLightweightPerformanceCell({
+        page: resources.page,
+        pageUrl: pageSummary.finalUrl ?? input.targetUrl,
+        pageOrigin,
+        requestRecords: context.requestRecords,
+        chromiumVersion: input.browser.version(),
+        durationMs: Date.now() - startedAtMs,
+        policyBlockedCount,
+      });
+    }
   };
 
   try {
@@ -688,6 +732,9 @@ export async function inspectPageInBrowser(
       crossBrowserSummary: null,
       crossBrowserPrimaryBaseline: resources.crossBrowserPrimaryBaseline,
       crossBrowserScreenshots: [],
+      performancePayload: null,
+      performanceSummary: null,
+      performanceLightweightCell: resources.performanceLightweightCell,
       overallOutcome: moduleOutcomes.overallOutcome,
       moduleOutcomes,
       moduleResults,
@@ -766,6 +813,9 @@ export async function inspectPageInBrowser(
       crossBrowserSummary: null,
       crossBrowserPrimaryBaseline: null,
       crossBrowserScreenshots: [],
+      performancePayload: null,
+      performanceSummary: null,
+      performanceLightweightCell: null,
       overallOutcome: code === 'RUN_CANCELLED' ? 'inconclusive' : null,
       moduleOutcomes: computeUnifiedModuleOutcomes({
         executionStatus: code === 'RUN_CANCELLED' ? 'cancelled' : 'engine_error',
@@ -886,6 +936,9 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
         crossBrowserSummary: null,
         crossBrowserPrimaryBaseline: null,
         crossBrowserScreenshots: [],
+        performancePayload: null,
+        performanceSummary: null,
+        performanceLightweightCell: null,
         overallOutcome: correlated.siteOutcome,
         moduleOutcomes: computeUnifiedModuleOutcomes({
           executionStatus: 'completed',
@@ -973,6 +1026,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
         input.crossBrowser.engines.includes('chromium') &&
         isExactDesktopBaselineMatch(viewport),
       ),
+      collectLightweightPerformance: Boolean(input.performance?.enabled),
       executeAxeOverride: input.executeAxeOverride,
       modules: input.modules,
       lookupFn: input.lookupFn,
@@ -981,7 +1035,10 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       onStep: input.onStep,
     });
 
-    const buildSingleAccounting = (extraShotBytes: number): ResourceAccounting | null => {
+    const buildSingleAccounting = (
+      extraShotBytes: number,
+      perfEvidenceBytes = 0,
+    ): ResourceAccounting | null => {
       if (!sharedBudget) return null;
       const pStats = resources.guardProxy?.getStats();
       return sharedBudget.toResourceAccounting({
@@ -993,13 +1050,14 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
           primaryResult.elementScreenshots.reduce((s, x) => s + x.buffer.byteLength, 0) +
           extraShotBytes,
         maxScreenshotBytes: MAX_TOTAL_SCREENSHOT_BYTES_HARD_LIMIT,
+        performanceEvidenceBytes: perfEvidenceBytes,
       });
     };
 
-    if (!input.responsive?.enabled && !input.crossBrowser?.enabled) {
+    if (!input.responsive?.enabled && !input.crossBrowser?.enabled && !input.performance?.enabled) {
       return {
         ...primaryResult,
-        resourceAccounting: buildSingleAccounting(0),
+        resourceAccounting: buildSingleAccounting(0, 0),
       };
     }
 
@@ -1290,6 +1348,354 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       );
     }
 
+    let performancePayload: PerformanceRunPayload | null = null;
+    let performanceSummary: PerformanceSummary | null = null;
+    let perfEvidenceBytesStored = 0;
+
+    if (input.performance?.enabled) {
+      const perfStartMs = Date.now();
+      const perfCfg = input.performance;
+      const perfCells: PerformancePageProfileCell[] = [];
+      const rawOpportunities: RawLighthouseOpportunity[] = [];
+      const extraPerfLimitations: string[] = [];
+      const perfAvail = await detectPerformanceAvailability();
+      let lhVersion = perfAvail.lighthouseVersion;
+      let perfChromiumVersion = browserVersion;
+
+      if (perfCfg.mode === 'lightweight') {
+        if (primaryResult.performanceLightweightCell) {
+          perfCells.push(primaryResult.performanceLightweightCell);
+        }
+      } else {
+        const evidenceBudget = createPerformanceEvidenceBudget();
+        for (const profile of perfCfg.profiles) {
+          if (input.abortSignal?.aborted || primaryResult.executionStatus === 'cancelled') {
+            perfCells.push({
+              pageUrl: redactSensitiveUrl(primaryUrl),
+              profile,
+              mode: 'detailed',
+              executionStatus: 'cancelled',
+              score: null,
+              scoreStatus: 'incomplete',
+              scoreNote: 'Scan cancelled before performance audit started.',
+              scoreRange: null,
+              lighthouseVersion: lhVersion,
+              chromiumVersion: perfChromiumVersion,
+              auditedAt: null,
+              profileMeta: {
+                id: profile,
+                label:
+                  profile === 'desktop'
+                    ? 'Desktop Lab (1280×720)'
+                    : 'Mobile Lab (412×823 Emulated)',
+                viewportWidth: profile === 'desktop' ? 1280 : 412,
+                viewportHeight: profile === 'desktop' ? 720 : 823,
+                deviceScaleFactor: profile === 'desktop' ? 1 : 1.75,
+                isMobile: profile === 'mobile',
+                throttlingMethod: 'simulate',
+                rttMs: profile === 'desktop' ? 40 : 150,
+                throughputKbps: profile === 'desktop' ? 10240 : 1638.4,
+                cpuSlowdownMultiplier: profile === 'desktop' ? 1 : 4,
+                cacheBehavior: 'Cold browser state per audit run.',
+                notes: 'Audit cancelled before launch.',
+              },
+              durationMs: 0,
+              metrics: [],
+              resourceBreakdown: {
+                document: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                script: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                stylesheet: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                image: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                font: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                other: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                thirdParty: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                totalRequests: 0,
+                totalTransferBytes: 0,
+                totalEncodedBytes: 0,
+                totalDecodedBytes: 0,
+                unavailableSizeCount: 0,
+              },
+              resources: [],
+              resourcesTruncated: false,
+              waterfallTimelineSource: 'none',
+              lcpElementSnippet: null,
+              layoutShiftWindowMs: null,
+              layoutShifts: [],
+              filmstrip: [],
+              repeats: [],
+              completedRepeats: 0,
+              plannedRepeats: perfCfg.repeats,
+              primaryNavigationReused: false,
+              additionalAuditNavigations: 0,
+              requestsConsumed: 0,
+              evidenceBytesStored: 0,
+              policyBlockedCount: 0,
+              limitations: ['Cancelled before launch.'],
+              provenanceNote: 'Audit cancelled before completion.',
+              errorMessage: null,
+            });
+            continue;
+          }
+          if (!primaryEligible) {
+            perfCells.push({
+              pageUrl: redactSensitiveUrl(primaryUrl),
+              profile,
+              mode: 'detailed',
+              executionStatus: 'skipped',
+              score: null,
+              scoreStatus: 'unavailable',
+              scoreNote: 'Primary page inspection did not succeed; detailed audit skipped.',
+              scoreRange: null,
+              lighthouseVersion: lhVersion,
+              chromiumVersion: perfChromiumVersion,
+              auditedAt: null,
+              profileMeta: {
+                id: profile,
+                label:
+                  profile === 'desktop'
+                    ? 'Desktop Lab (1280×720)'
+                    : 'Mobile Lab (412×823 Emulated)',
+                viewportWidth: profile === 'desktop' ? 1280 : 412,
+                viewportHeight: profile === 'desktop' ? 720 : 823,
+                deviceScaleFactor: profile === 'desktop' ? 1 : 1.75,
+                isMobile: profile === 'mobile',
+                throttlingMethod: 'simulate',
+                rttMs: profile === 'desktop' ? 40 : 150,
+                throughputKbps: profile === 'desktop' ? 10240 : 1638.4,
+                cpuSlowdownMultiplier: profile === 'desktop' ? 1 : 4,
+                cacheBehavior: 'Cold browser state per audit run.',
+                notes: 'Skipped due to ineligible primary page.',
+              },
+              durationMs: 0,
+              metrics: [],
+              resourceBreakdown: {
+                document: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                script: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                stylesheet: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                image: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                font: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                other: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                thirdParty: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                totalRequests: 0,
+                totalTransferBytes: 0,
+                totalEncodedBytes: 0,
+                totalDecodedBytes: 0,
+                unavailableSizeCount: 0,
+              },
+              resources: [],
+              resourcesTruncated: false,
+              waterfallTimelineSource: 'none',
+              lcpElementSnippet: null,
+              layoutShiftWindowMs: null,
+              layoutShifts: [],
+              filmstrip: [],
+              repeats: [],
+              completedRepeats: 0,
+              plannedRepeats: perfCfg.repeats,
+              primaryNavigationReused: false,
+              additionalAuditNavigations: 0,
+              requestsConsumed: 0,
+              evidenceBytesStored: 0,
+              policyBlockedCount: 0,
+              limitations: ['Primary page ineligible.'],
+              provenanceNote: 'Skipped.',
+              errorMessage: null,
+            });
+            continue;
+          }
+          if (!perfAvail.available) {
+            extraPerfLimitations.push(perfAvail.message);
+            perfCells.push({
+              pageUrl: redactSensitiveUrl(primaryUrl),
+              profile,
+              mode: 'detailed',
+              executionStatus: 'unavailable',
+              score: null,
+              scoreStatus: 'unavailable',
+              scoreNote: perfAvail.message,
+              scoreRange: null,
+              lighthouseVersion: lhVersion,
+              chromiumVersion: perfChromiumVersion,
+              auditedAt: null,
+              profileMeta: {
+                id: profile,
+                label:
+                  profile === 'desktop'
+                    ? 'Desktop Lab (1280×720)'
+                    : 'Mobile Lab (412×823 Emulated)',
+                viewportWidth: profile === 'desktop' ? 1280 : 412,
+                viewportHeight: profile === 'desktop' ? 720 : 823,
+                deviceScaleFactor: profile === 'desktop' ? 1 : 1.75,
+                isMobile: profile === 'mobile',
+                throttlingMethod: 'simulate',
+                rttMs: profile === 'desktop' ? 40 : 150,
+                throughputKbps: profile === 'desktop' ? 10240 : 1638.4,
+                cpuSlowdownMultiplier: profile === 'desktop' ? 1 : 4,
+                cacheBehavior: 'Cold browser state per audit run.',
+                notes: perfAvail.message,
+              },
+              durationMs: 0,
+              metrics: [],
+              resourceBreakdown: {
+                document: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                script: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                stylesheet: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                image: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                font: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                other: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                thirdParty: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                totalRequests: 0,
+                totalTransferBytes: 0,
+                totalEncodedBytes: 0,
+                totalDecodedBytes: 0,
+                unavailableSizeCount: 0,
+              },
+              resources: [],
+              resourcesTruncated: false,
+              waterfallTimelineSource: 'none',
+              lcpElementSnippet: null,
+              layoutShiftWindowMs: null,
+              layoutShifts: [],
+              filmstrip: [],
+              repeats: [],
+              completedRepeats: 0,
+              plannedRepeats: perfCfg.repeats,
+              primaryNavigationReused: false,
+              additionalAuditNavigations: 0,
+              requestsConsumed: 0,
+              evidenceBytesStored: 0,
+              policyBlockedCount: 0,
+              limitations: [perfAvail.message],
+              provenanceNote: perfAvail.message,
+              errorMessage: perfAvail.message,
+            });
+            continue;
+          }
+          const proxyStats = resources.guardProxy?.getStats();
+          if (proxyStats?.requestLimitReached || proxyStats?.byteLimitReached) {
+            extraPerfLimitations.push(
+              'Shared scan request/transfer budget exhausted before completing performance audits.',
+            );
+            perfCells.push({
+              pageUrl: redactSensitiveUrl(primaryUrl),
+              profile,
+              mode: 'detailed',
+              executionStatus: 'unattempted',
+              score: null,
+              scoreStatus: 'incomplete',
+              scoreNote: 'Skipped because shared request/transfer budget was exhausted.',
+              scoreRange: null,
+              lighthouseVersion: lhVersion,
+              chromiumVersion: perfChromiumVersion,
+              auditedAt: null,
+              profileMeta: {
+                id: profile,
+                label:
+                  profile === 'desktop'
+                    ? 'Desktop Lab (1280×720)'
+                    : 'Mobile Lab (412×823 Emulated)',
+                viewportWidth: profile === 'desktop' ? 1280 : 412,
+                viewportHeight: profile === 'desktop' ? 720 : 823,
+                deviceScaleFactor: profile === 'desktop' ? 1 : 1.75,
+                isMobile: profile === 'mobile',
+                throttlingMethod: 'simulate',
+                rttMs: profile === 'desktop' ? 40 : 150,
+                throughputKbps: profile === 'desktop' ? 10240 : 1638.4,
+                cpuSlowdownMultiplier: profile === 'desktop' ? 1 : 4,
+                cacheBehavior: 'Cold browser state per audit run.',
+                notes: 'Budget exhausted prior to launch.',
+              },
+              durationMs: 0,
+              metrics: [],
+              resourceBreakdown: {
+                document: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                script: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                stylesheet: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                image: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                font: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                other: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                thirdParty: { requests: 0, transferBytes: 0, encodedBytes: 0, decodedBytes: 0 },
+                totalRequests: 0,
+                totalTransferBytes: 0,
+                totalEncodedBytes: 0,
+                totalDecodedBytes: 0,
+                unavailableSizeCount: 0,
+              },
+              resources: [],
+              resourcesTruncated: false,
+              waterfallTimelineSource: 'none',
+              lcpElementSnippet: null,
+              layoutShiftWindowMs: null,
+              layoutShifts: [],
+              filmstrip: [],
+              repeats: [],
+              completedRepeats: 0,
+              plannedRepeats: perfCfg.repeats,
+              primaryNavigationReused: false,
+              additionalAuditNavigations: 0,
+              requestsConsumed: 0,
+              evidenceBytesStored: 0,
+              policyBlockedCount: 0,
+              limitations: ['Shared budget exhausted.'],
+              provenanceNote: 'Budget exhausted.',
+              errorMessage: null,
+            });
+            continue;
+          }
+          input.onStep?.(`Running detailed Lighthouse performance audit (${profile})`);
+          const out = await runGuardedLighthouseAudit({
+            targetUrl: primaryUrl,
+            profile,
+            repeats: perfCfg.repeats,
+            captureEvidence: perfCfg.captureEvidence,
+            guardProxy: resources.guardProxy,
+            isStrictPublic,
+            budget: sharedBudget ?? null,
+            evidenceBudget,
+            lookupFn: input.lookupFn,
+            allowPrivateNetworkForTest: input.allowPrivateNetworkForTest,
+            auditTimeoutMs: input.performanceAuditTimeoutMs,
+            abortSignal: input.abortSignal,
+            allowedMethods: limits.allowedMethods,
+            allowedPorts: limits.allowedPorts,
+            maxRedirects: limits.maxRedirects,
+          });
+          perfCells.push(out.cell);
+          rawOpportunities.push(...out.rawOpportunities);
+          perfEvidenceBytesStored += out.evidenceBytesStored;
+          if (out.cell.lighthouseVersion) lhVersion = out.cell.lighthouseVersion;
+          if (out.cell.chromiumVersion) perfChromiumVersion = out.cell.chromiumVersion;
+          if (out.rateLimited) {
+            extraPerfLimitations.push(
+              'HTTP 429 encountered during performance audit; stopped early.',
+            );
+            break;
+          }
+        }
+      }
+
+      const cancelledDuringPerf =
+        primaryResult.executionStatus === 'cancelled' || Boolean(input.abortSignal?.aborted);
+      performancePayload = buildPerformanceRunPayload({
+        runId,
+        mode: perfCfg.mode,
+        profilesSelected: perfCfg.mode === 'lightweight' ? ['desktop'] : perfCfg.profiles,
+        eligiblePages: primaryEligible ? 1 : 0,
+        selectedPages: [redactSensitiveUrl(primaryUrl)],
+        cells: perfCells,
+        rawOpportunities,
+        lighthouseAvailable: perfAvail.available,
+        lighthouseVersion: lhVersion,
+        chromiumVersion: perfChromiumVersion,
+        repeatsConfigured: perfCfg.mode === 'lightweight' ? 1 : perfCfg.repeats,
+        durationMs: Date.now() - perfStartMs,
+        cancelled: cancelledDuringPerf,
+        extraLimitations: extraPerfLimitations,
+      });
+      performanceSummary = performancePayload.summary;
+      updatedModuleResults.push(performanceSummaryToModuleResult(performanceSummary, perfCfg));
+    }
+
     const finalCancelled =
       primaryResult.executionStatus === 'cancelled' || Boolean(input.abortSignal?.aborted);
     const finalExecutionStatus: ExecutionStatus =
@@ -1305,6 +1711,7 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       accessibility: primaryResult.accessibilitySummary,
       responsive: responsiveSummary,
       crossBrowser: crossBrowserSummary,
+      performance: performanceSummary,
     });
 
     const extraShotBytes =
@@ -1322,10 +1729,12 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       crossBrowserPayload,
       crossBrowserSummary,
       crossBrowserScreenshots,
+      performancePayload,
+      performanceSummary,
       overallOutcome: finalModuleOutcomes.overallOutcome,
       moduleOutcomes: finalModuleOutcomes,
       moduleResults: updatedModuleResults,
-      resourceAccounting: buildSingleAccounting(extraShotBytes),
+      resourceAccounting: buildSingleAccounting(extraShotBytes, perfEvidenceBytesStored),
     };
   } catch (error: unknown) {
     const completedAtMs = Date.now();
@@ -1360,6 +1769,9 @@ export async function runWebsiteScan(input: EngineRunInput): Promise<EngineRunRe
       crossBrowserSummary: null,
       crossBrowserPrimaryBaseline: null,
       crossBrowserScreenshots: [],
+      performancePayload: null,
+      performanceSummary: null,
+      performanceLightweightCell: null,
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],

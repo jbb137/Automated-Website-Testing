@@ -30,6 +30,8 @@ import {
   type CrossBrowserRunPayload,
   type DemoTargetId,
   type MultiPageFixtureId,
+  type PerformanceConfig,
+  type PerformanceRunPayload,
   type ResponsiveConfig,
   type ResponsiveRunPayload,
   type RunRecord,
@@ -190,6 +192,7 @@ export class RunService {
     responsive?: ResponsiveConfig,
     _scanPlan?: ScanPlanRequest,
     crossBrowser?: CrossBrowserConfig,
+    performance?: PerformanceConfig,
   ): Promise<RunRecord> {
     this.assertNoActiveRun();
 
@@ -254,6 +257,8 @@ export class RunService {
       responsiveSummary: null,
       crossBrowserConfig: crossBrowser ?? null,
       crossBrowserSummary: null,
+      performanceConfig: performance ?? null,
+      performanceSummary: null,
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
@@ -284,6 +289,7 @@ export class RunService {
       accessibility,
       responsive,
       crossBrowser,
+      performance,
     );
     return initialRun;
   }
@@ -295,6 +301,7 @@ export class RunService {
     responsive?: ResponsiveConfig,
     _scanPlan?: ScanPlanRequest,
     crossBrowser?: CrossBrowserConfig,
+    performance?: PerformanceConfig,
   ): Promise<RunRecord> {
     if (!this.externalScanEnabled) {
       throw new HttpError(
@@ -383,6 +390,8 @@ export class RunService {
       responsiveSummary: null,
       crossBrowserConfig: crossBrowser ?? null,
       crossBrowserSummary: null,
+      performanceConfig: performance ?? null,
+      performanceSummary: null,
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
@@ -412,6 +421,7 @@ export class RunService {
       accessibility,
       responsive,
       crossBrowser,
+      performance,
     );
     return initialRun;
   }
@@ -423,6 +433,7 @@ export class RunService {
     responsive?: ResponsiveConfig,
     scanPlan?: ScanPlanRequest,
     crossBrowser?: CrossBrowserConfig,
+    performance?: PerformanceConfig,
   ): Promise<RunRecord> {
     this.assertNoActiveRun();
     if (
@@ -507,6 +518,8 @@ export class RunService {
       responsiveSummary: null,
       crossBrowserConfig: crossBrowser ?? null,
       crossBrowserSummary: null,
+      performanceConfig: performance ?? null,
+      performanceSummary: null,
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
@@ -538,6 +551,7 @@ export class RunService {
       responsive,
       scanPlan,
       crossBrowser,
+      performance,
     );
     return initialRun;
   }
@@ -550,6 +564,7 @@ export class RunService {
     responsive?: ResponsiveConfig,
     scanPlan?: ScanPlanRequest,
     crossBrowser?: CrossBrowserConfig,
+    performance?: PerformanceConfig,
   ): Promise<RunRecord> {
     if (!this.externalScanEnabled || !this.siteCrawlEnabled) {
       throw new HttpError(
@@ -641,6 +656,8 @@ export class RunService {
       responsiveSummary: null,
       crossBrowserConfig: crossBrowser ?? null,
       crossBrowserSummary: null,
+      performanceConfig: performance ?? null,
+      performanceSummary: null,
       overallOutcome: null,
       moduleOutcomes: null,
       moduleResults: [],
@@ -672,6 +689,7 @@ export class RunService {
       responsive,
       scanPlan,
       crossBrowser,
+      performance,
     );
     return initialRun;
   }
@@ -687,6 +705,7 @@ export class RunService {
     responsive?: ResponsiveConfig,
     scanPlan?: ScanPlanRequest,
     crossBrowser?: CrossBrowserConfig,
+    performance?: PerformanceConfig,
   ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
@@ -711,6 +730,7 @@ export class RunService {
         accessibility,
         responsive,
         crossBrowser,
+        performance,
         scanPlan,
         isDemoFixture,
         respectRobotsTxt: true,
@@ -865,6 +885,9 @@ export class RunService {
       if (crawlResult.crossBrowserPayload) {
         await this.repository.saveCrossBrowserReport(crawlResult.crossBrowserPayload);
       }
+      if (crawlResult.performancePayload) {
+        await this.repository.savePerformanceReport(crawlResult.performancePayload);
+      }
 
       const firstPage = crawlResult.pageSummaries[0];
       const finalRun: RunRecord = {
@@ -909,6 +932,7 @@ export class RunService {
         accessibilitySummary: crawlResult.accessibilitySummary,
         responsiveSummary: crawlResult.responsiveSummary,
         crossBrowserSummary: crawlResult.crossBrowserSummary,
+        performanceSummary: crawlResult.performanceSummary,
         overallOutcome: crawlResult.overallOutcome,
         moduleOutcomes: crawlResult.moduleOutcomes,
         moduleResults: crawlResult.moduleResults,
@@ -959,6 +983,7 @@ export class RunService {
     accessibility?: AccessibilityConfig,
     responsive?: ResponsiveConfig,
     crossBrowser?: CrossBrowserConfig,
+    performance?: PerformanceConfig,
   ): Promise<void> {
     const startedAt = new Date().toISOString();
     let latestRun: RunRecord = {
@@ -994,6 +1019,7 @@ export class RunService {
         accessibility,
         responsive,
         crossBrowser,
+        performance,
         lookupFn: this.lookupFn,
         abortSignal,
         onStep: persistStep,
@@ -1055,6 +1081,9 @@ export class RunService {
       }
       if (engineResult.crossBrowserPayload) {
         await this.repository.saveCrossBrowserReport(engineResult.crossBrowserPayload);
+      }
+      if (engineResult.performancePayload) {
+        await this.repository.savePerformanceReport(engineResult.performancePayload);
       }
 
       if (engineResult.screenshot) {
@@ -1139,6 +1168,7 @@ export class RunService {
         accessibilitySummary: engineResult.accessibilitySummary,
         responsiveSummary: engineResult.responsiveSummary,
         crossBrowserSummary: engineResult.crossBrowserSummary,
+        performanceSummary: engineResult.performanceSummary,
         overallOutcome: engineResult.overallOutcome,
         moduleOutcomes: engineResult.moduleOutcomes,
         moduleResults: engineResult.moduleResults,
@@ -1379,6 +1409,49 @@ export class RunService {
       if (
         q &&
         !`${g.checkId} ${g.title} ${g.description} ${g.signature}`.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return { ...payload, groups };
+  }
+
+  async getPerformanceReport(
+    runId: string,
+    filters: {
+      profile?: string;
+      category?: string;
+      classification?: string;
+      severity?: string;
+      page?: string;
+      q?: string;
+    } = {},
+  ): Promise<PerformanceRunPayload | null> {
+    const payload = await this.repository.getPerformanceReport(runId);
+    if (!payload) return null;
+    const profile = filters.profile?.trim().toLowerCase();
+    const category = filters.category?.trim().toLowerCase();
+    const cls = filters.classification?.trim().toLowerCase();
+    const sev = filters.severity?.trim().toLowerCase();
+    const page = filters.page?.trim().toLowerCase();
+    const q = filters.q?.trim().toLowerCase();
+
+    const groups = payload.groups.filter((g) => {
+      if (profile && profile !== 'all' && !g.affectedProfiles.includes(profile as never)) {
+        return false;
+      }
+      if (category && category !== 'all' && g.category !== category) return false;
+      if (cls && cls !== 'all' && g.classification !== cls) return false;
+      if (sev && sev !== 'all' && g.severity !== sev) return false;
+      if (page && page !== 'all' && !g.affectedPages.some((p) => p.toLowerCase().includes(page))) {
+        return false;
+      }
+      if (
+        q &&
+        !`${g.auditId} ${g.title} ${g.description} ${g.sampleResources.join(' ')}`
+          .toLowerCase()
+          .includes(q)
       ) {
         return false;
       }

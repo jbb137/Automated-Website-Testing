@@ -258,6 +258,22 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
       return;
     }
 
+    const rawUpgrade = req.headers['upgrade'];
+    const upgradeHeader = Array.isArray(rawUpgrade) ? rawUpgrade[0] : rawUpgrade;
+    if (
+      upgradeHeader?.toLowerCase().includes('websocket') ||
+      req.headers['sec-websocket-key'] !== undefined
+    ) {
+      recordBlock(
+        'WEBSOCKET_BLOCKED',
+        'Observational scan blocked WebSocket upgrade request at guard proxy.',
+        rawUrl,
+        'info',
+      );
+      respondProxyError(res, 403, 'WebSocket connections are blocked by SiteLens QA policy.');
+      return;
+    }
+
     const method = (req.method ?? 'GET').toUpperCase();
     if (!allowedMethods.has(method)) {
       recordBlock(
@@ -573,6 +589,18 @@ export async function startGuardProxy(options: GuardProxyOptions = {}): Promise<
     void handleConnect(req, clientSocket, head).catch(() => {
       respondTunnelError(clientSocket, 500, 'Internal Server Error', 'Guard proxy error.');
     });
+  });
+
+  server.on('upgrade', (req, clientSocket) => {
+    const sock = clientSocket as Socket;
+    trackSocket(sock);
+    recordBlock(
+      'WEBSOCKET_BLOCKED',
+      'Observational scan blocked HTTP Upgrade (WebSocket) request at guard proxy.',
+      req.url ?? '',
+      'info',
+    );
+    respondTunnelError(sock, 403, 'Forbidden', 'WebSocket upgrades are blocked.');
   });
 
   await new Promise<void>((resolveListen, rejectListen) => {
